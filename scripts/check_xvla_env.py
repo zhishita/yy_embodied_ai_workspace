@@ -4,6 +4,7 @@
 import argparse
 import importlib
 import importlib.metadata
+from io import BytesIO
 import os
 from pathlib import Path
 import subprocess
@@ -67,6 +68,42 @@ def check_versions() -> None:
         raise RuntimeError("Pinned package versions differ:\n  " + "\n  ".join(errors))
 
 
+def check_pyav_video() -> None:
+    import av
+    import numpy as np
+
+    expected = np.empty((2, 16, 16, 3), dtype=np.uint8)
+    expected[0].fill(32)
+    expected[1].fill(192)
+    buffer = BytesIO()
+    with av.open(buffer, mode="w", format="mp4") as output:
+        stream = output.add_stream("mpeg4", rate=2)
+        stream.width = stream.height = 16
+        stream.pix_fmt = "yuv420p"
+        for image in expected:
+            frame = av.VideoFrame.from_ndarray(image, format="rgb24")
+            for packet in stream.encode(frame):
+                output.mux(packet)
+        for packet in stream.encode():
+            output.mux(packet)
+
+    # Exercise the same demux, decode and RGB conversion as XPolicyLab's reader.
+    buffer.seek(0)
+    with av.open(buffer, options={"threads": "2"}) as video:
+        images = [
+            frame.to_ndarray(format="rgb24")
+            for packet in video.demux(video=0)
+            for frame in packet.decode()
+        ]
+    if len(images) != len(expected) or any(
+        image.shape != expected.shape[1:] or image.dtype != expected.dtype for image in images
+    ):
+        raise RuntimeError("PyAV video check returned unexpected frame count, shape or dtype")
+    if not np.allclose(np.stack(images), expected, rtol=0, atol=8):
+        raise RuntimeError("PyAV MP4 round-trip changed the frame order or pixel values")
+    print(f"PyAV {av.__version__} MP4 round-trip passed (two RGB frames)")
+
+
 def check_gpu(torch, ordinal: int) -> None:
     if not torch.cuda.is_available() or ordinal >= torch.cuda.device_count():
         raise RuntimeError(f"cuda:{ordinal} is not visible to PyTorch")
@@ -118,6 +155,7 @@ def main() -> int:
             except Exception as exc:
                 raise RuntimeError(f"import {name} failed: {exc}") from exc
 
+        check_pyav_video()
         torch = importlib.import_module("torch")
         if torch.__version__ != "2.7.0+cu128" or torch.version.cuda != "12.8":
             raise RuntimeError(f"unexpected torch/CUDA build: {torch.__version__}, {torch.version.cuda}")
