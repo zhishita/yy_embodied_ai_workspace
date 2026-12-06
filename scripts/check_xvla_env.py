@@ -5,10 +5,12 @@ import argparse
 import importlib
 import importlib.metadata
 from io import BytesIO
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 
 CORE_IMPORTS = (
@@ -36,6 +38,13 @@ CORE_IMPORTS = (
     "pydantic",
     "XPolicyLab.client_server.ws.model_server",
     "XPolicyLab.policy.X_VLA.model",
+)
+
+CONFLICTING_IMAGE_PACKAGES = (
+    "mmengine",
+    "opencv-python",
+    "opencv-contrib-python",
+    "opencv-contrib-python-headless",
 )
 
 
@@ -66,6 +75,47 @@ def check_versions() -> None:
                 errors.append(f"{name} {installed}, expected {expected}")
     if errors:
         raise RuntimeError("Pinned package versions differ:\n  " + "\n  ".join(errors))
+
+
+def conflicting_image_packages() -> list[str]:
+    installed = []
+    for name in CONFLICTING_IMAGE_PACKAGES:
+        try:
+            importlib.metadata.distribution(name)
+        except importlib.metadata.PackageNotFoundError:
+            continue
+        installed.append(name)
+    return installed
+
+
+def check_xpolicylab_editable(source: Path) -> None:
+    distribution = importlib.metadata.distribution("xpolicylab")
+    direct_url = json.loads(distribution.read_text("direct_url.json") or "{}")
+    if direct_url.get("dir_info", {}).get("editable") is not True:
+        raise RuntimeError("XPolicyLab is not installed in editable mode")
+    xpolicylab = importlib.import_module("XPolicyLab")
+    if Path(xpolicylab.__file__).resolve() != source.resolve() / "XPolicyLab.py":
+        raise RuntimeError("XPolicyLab was imported from a different checkout")
+
+
+def check_image_processing() -> None:
+    import cv2
+    from mmengine import fileio
+    import numpy as np
+
+    image = np.zeros((8, 8, 3), dtype=np.uint8)
+    image[2:6, 3:5] = (40, 90, 150)
+    encoded_ok, encoded = cv2.imencode(".png", image)
+    if not encoded_ok:
+        raise RuntimeError("OpenCV could not encode the test PNG")
+    with TemporaryDirectory() as directory:
+        path = fileio.join_path(directory, "probe.png")
+        fileio.put(encoded.tobytes(), path)
+        data = fileio.get(path)
+    decoded = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if not np.array_equal(decoded, image):
+        raise RuntimeError("OpenCV/MMEngine fileio PNG round-trip changed the pixels")
+    print(f"OpenCV {cv2.__version__} and MMEngine fileio PNG round-trip passed")
 
 
 def check_pyav_video() -> None:
@@ -135,6 +185,7 @@ def main() -> int:
     parser.add_argument("--prefix", type=Path, help="expected Conda prefix")
     parser.add_argument("--source", type=Path, help="expected XPolicyLab checkout")
     parser.add_argument("--gpu", type=gpu_ordinal, help="authorized CUDA-visible ordinal for the tensor check")
+    parser.add_argument("--list-conflicting-image-packages", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     try:
@@ -142,19 +193,25 @@ def main() -> int:
             raise RuntimeError(f"Python 3.10 is required, found {sys.version.split()[0]}")
         if args.prefix is not None and Path(sys.prefix).resolve() != args.prefix.resolve():
             raise RuntimeError("Python is running outside the expected Conda prefix")
+        conflicts = conflicting_image_packages()
+        if args.list_conflicting_image_packages:
+            print(" ".join(conflicts))
+            return 0
+        if conflicts:
+            raise RuntimeError("Conflicting image packages are installed: " + ", ".join(conflicts))
         print(f"Python {sys.version.split()[0]} at {sys.prefix}")
         check_versions()
 
         os.environ.setdefault("PYTORCH_NVML_BASED_CUDA_CHECK", "1")
-        xpolicylab = importlib.import_module("XPolicyLab")
-        if args.source is not None and Path(xpolicylab.__file__).resolve().parent != args.source.resolve():
-            raise RuntimeError("XPolicyLab was imported from a different checkout")
+        if args.source is not None:
+            check_xpolicylab_editable(args.source)
         for name in CORE_IMPORTS:
             try:
                 importlib.import_module(name)
             except Exception as exc:
                 raise RuntimeError(f"import {name} failed: {exc}") from exc
 
+        check_image_processing()
         check_pyav_video()
         torch = importlib.import_module("torch")
         if torch.__version__ != "2.7.0+cu128" or torch.version.cuda != "12.8":

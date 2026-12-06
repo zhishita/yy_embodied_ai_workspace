@@ -71,8 +71,11 @@ torch_home="$cache_root/torch"
 bytecode_cache="$cache_root/pycache"
 xdg_home="$cache_root/xdg"
 managed="$cache_root/managed"
+marker="$cache_root/image-migration.pending"
+wheelhouse="$cache_root/image-wheels"
 checker="$code_root/scripts/check_xvla_env.py"
 conda_path_check="$code_root/scripts/check_conda_paths.py"
+install_steps="$code_root/scripts/xvla_install_steps.sh"
 torch_requirements="$code_root/configs/xvla/requirements-cu128.txt"
 requirements="$code_root/configs/xvla/requirements.txt"
 xpl_commit=e17e8b0934d193374a1aa16d90c9f0c64ca46d2e
@@ -86,15 +89,16 @@ require_project_path() {
 for path in "$prefix" "$model_dir" "$source_dir" "$conda_cache" "$pip_cache" "$process_home" \
     "$hf_home/hub" "$hf_home/xet" "$hf_home/assets" "$torch_home" "$bytecode_cache" \
     "$gpu_cache" "$xdg_home/cache" "$xdg_home/config" "$xdg_home/data" "$xdg_home/state" \
-    "$temp_root" "$log_root" "$managed"; do
+    "$temp_root" "$log_root" "$managed" "$marker" "$wheelhouse"; do
     require_project_path "$path"
 done
 for path in "$prefix" "$model_dir" "$source_dir" "$cache_root" "$temp_root" "$log_root"; do
     [[ $code_root != "$path" && $code_root != "$path/"* ]] || die "code root overlaps a runtime directory: $path"
 done
-for path in "$checker" "$conda_path_check" "$torch_requirements" "$requirements"; do
+for path in "$checker" "$conda_path_check" "$install_steps" "$torch_requirements" "$requirements"; do
     [[ -f $path && $(realpath -e -- "$path") == "$path" ]] || die "required code file missing or linked: $path"
 done
+source "$install_steps"
 
 [[ -z $conda_exe || ($conda_exe == /* && -f $conda_exe && -x $conda_exe) ]] ||
     die "--conda-exe must point to an executable at an absolute path"
@@ -221,13 +225,6 @@ for key in ("purelib", "platlib", "scripts", "data", "include", "platinclude"):
 ' "$prefix"
 }
 
-check_checkout() {
-    [[ -d $source_dir/.git && $(xpl_git rev-parse HEAD) == "$xpl_commit" ]] ||
-        die "XPolicyLab checkout is missing or at a different commit"
-    xpl_git diff --quiet HEAD -- || die "XPolicyLab checkout has modified tracked files"
-    [[ -f $source_dir/policy/X_VLA/model.py ]] || die "XPolicyLab strategy source is missing"
-}
-
 [[ ! -e $source_dir/.git/commondir && ! -e $source_dir/.git/objects/info/alternates ]] ||
     die "XPolicyLab checkout must use its own Git metadata and object storage"
 if [[ $mode == --install ]]; then
@@ -243,20 +240,7 @@ if [[ $mode == --install ]]; then
             --solver classic python=3.10 pip
     fi
     check_prefix
-    if [[ ! -d $source_dir/.git ]]; then
-        mkdir -p -- "$source_dir"
-        [[ -z $(ls -A -- "$source_dir") ]] || die "XPolicyLab source directory is not empty"
-        xpl_git init --quiet --template=
-    fi
-    if ! xpl_git rev-parse --verify HEAD >/dev/null 2>&1; then
-        # Fetch a detached commit with no submodules or Git LFS assets.
-        xpl_git config remote.origin.url "$xpl_url"
-        xpl_git config remote.origin.promisor true
-        xpl_git config remote.origin.partialclonefilter blob:none
-        xpl_git fetch --depth=1 --filter=blob:none --no-tags --no-recurse-submodules origin "$xpl_commit"
-        xpl_git sparse-checkout set --cone client_server utils policy/X_VLA
-        xpl_git checkout --detach "$xpl_commit"
-    fi
+    prepare_xpl_checkout
 else
     check_prefix
 fi
@@ -268,6 +252,7 @@ actual_pip_cache=$(pip cache dir)
 [[ $(realpath -m -- "$actual_pip_cache") == "$pip_cache" ]] || die "unexpected effective pip cache"
 printf 'Effective pip cache: %s\n' "$actual_pip_cache"
 if [[ $mode == --install ]]; then
+    migrate_xvla_image_packages
     if check && pip check; then
         printf 'Existing environment satisfies the pinned requirements.\n'
     else
