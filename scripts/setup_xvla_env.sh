@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: bash scripts/setup_xvla_env.sh --workspace /absolute/project/path MODE
+Usage: bash path/to/code/scripts/setup_xvla_env.sh --workspace /absolute/workspace/path MODE
   --dry-run                    Show planned paths and disk availability without writing or downloading
   --install [--conda-exe PATH] Create or verify the Linux strategy environment
   --check [--gpu ORDINAL]      Verify an existing installation without installing anything
@@ -51,10 +51,13 @@ done
 workspace=$(realpath -e -- "$workspace_arg")
 [[ -d $workspace && $workspace != / && $workspace == "$(realpath -ms -- "$workspace_arg")" ]] ||
     die "use the real project directory without symbolic links"
-[[ $(realpath -e -- "${BASH_SOURCE[0]}") == "$workspace/scripts/setup_xvla_env.sh" ]] ||
-    die "run the installer from its own workspace"
+script_path=$(realpath -e -- "${BASH_SOURCE[0]}")
+code_root=$(dirname -- "$(dirname -- "$script_path")")
+[[ $script_path == "$code_root/scripts/setup_xvla_env.sh" ]] ||
+    die "keep the installer in the code repository's scripts directory"
 
 prefix="$workspace/envs/xvla"
+model_dir="$workspace/models"
 source_dir="$workspace/repos/XPolicyLab"
 cache_root="$workspace/cache/xvla"
 temp_root="$workspace/tmp/xvla"
@@ -68,9 +71,9 @@ torch_home="$cache_root/torch"
 bytecode_cache="$cache_root/pycache"
 xdg_home="$cache_root/xdg"
 managed="$cache_root/managed"
-checker="$workspace/scripts/check_xvla_env.py"
-torch_requirements="$workspace/configs/xvla/requirements-cu128.txt"
-requirements="$workspace/configs/xvla/requirements.txt"
+checker="$code_root/scripts/check_xvla_env.py"
+torch_requirements="$code_root/configs/xvla/requirements-cu128.txt"
+requirements="$code_root/configs/xvla/requirements.txt"
 xpl_commit=e17e8b0934d193374a1aa16d90c9f0c64ca46d2e
 xpl_url=https://github.com/XPolicyLab/XPolicyLab.git
 
@@ -79,21 +82,27 @@ require_project_path() {
     [[ $1 == "$workspace/"* && $(realpath -m -- "$1") == "$1" && ! -L $1 ]] ||
         die "path is outside the project or resolves through a symbolic link: $1"
 }
-for path in "$prefix" "$source_dir" "$conda_cache" "$pip_cache" "$process_home" \
+for path in "$prefix" "$model_dir" "$source_dir" "$conda_cache" "$pip_cache" "$process_home" \
     "$hf_home/hub" "$hf_home/xet" "$hf_home/assets" "$torch_home" "$bytecode_cache" \
     "$gpu_cache" "$xdg_home/cache" "$xdg_home/config" "$xdg_home/data" "$xdg_home/state" \
-    "$temp_root" "$log_root" "$managed" "$checker" "$torch_requirements" "$requirements"; do
+    "$temp_root" "$log_root" "$managed"; do
     require_project_path "$path"
 done
+for path in "$prefix" "$model_dir" "$source_dir" "$cache_root" "$temp_root" "$log_root"; do
+    [[ $code_root != "$path" && $code_root != "$path/"* ]] || die "code root overlaps a runtime directory: $path"
+done
 for path in "$checker" "$torch_requirements" "$requirements"; do
-    [[ -f $path ]] || die "required project file missing: $path"
+    [[ -f $path && $(realpath -e -- "$path") == "$path" ]] || die "required code file missing or linked: $path"
 done
 
 [[ -z $conda_exe || ($conda_exe == /* && -f $conda_exe && -x $conda_exe) ]] ||
     die "--conda-exe must point to an executable at an absolute path"
 
+printf 'Code root: %s\nRequirements: %s\ncu128 requirements: %s\n' \
+    "$code_root" "$requirements" "$torch_requirements"
 printf 'Workspace: %s\nConda prefix: %s\nConda packages: %s\npip cache: %s\n' \
     "$workspace" "$prefix" "$conda_cache" "$pip_cache"
+printf 'Model directory: %s (managed separately)\n' "$model_dir"
 printf 'Runtime cache root: %s\nTemporary root: %s\nInstallation logs: %s\n' \
     "$cache_root" "$temp_root" "$log_root"
 printf 'HF cache (Hub, Xet, assets): %s\nTorch cache: %s\nPython bytecode: %s\n' \
@@ -129,25 +138,23 @@ if [[ ! -f $managed ]]; then
 fi
 
 # A rerun may encounter links already placed by packages, Git, or other tools.
-# Keep internal links but refuse any link that resolves outside the workspace.
+# Keep links within each managed tree, including Conda's Python aliases.
 check_links() {
-    find "$@" -type l -exec bash -c '
+    find "$1" -type l -exec bash -c '
         set -e
-        project=$1
+        root=$1
         shift
         for link do
             case "$(realpath -m -- "$link")" in
-                "$project"/*) ;;
-                *) printf "Link escapes workspace: %s\n" "$link" >&2; exit 1 ;;
+                "$root"/*) ;;
+                *) printf "Link escapes managed directory: %s\n" "$link" >&2; exit 1 ;;
             esac
         done
-    ' check-links "$workspace" {} +
+    ' check-links "$1" {} +
 }
-existing_dirs=()
 for path in "$cache_root" "$prefix" "$source_dir" "$temp_root" "$log_root"; do
-    [[ ! -d $path ]] || existing_dirs+=("$path")
+    [[ ! -d $path ]] || check_links "$path"
 done
-check_links "${existing_dirs[@]}"
 
 mkdir -p -- "$workspace/envs" "$workspace/repos" "$conda_cache" "$pip_cache" "$process_home" \
     "$hf_home/"{hub,xet,assets} "$torch_home" "$bytecode_cache" "$gpu_cache" \
@@ -185,10 +192,33 @@ export TMPDIR="$work_tmp" TMP="$work_tmp" TEMP="$work_tmp"
 
 # Give only the subprocesses a project-local home for library fallbacks.
 run() { env HOME="$process_home" "$@"; }
-xpl_git() { run git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$source_dir" "$@"; }
+xpl_git() {
+    run git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$source_dir" \
+        --git-dir="$source_dir/.git" --work-tree="$source_dir" "$@"
+}
 python="$prefix/bin/python"
 pip() { run "$python" -I -B -m pip "$@"; }
 check() { run "$python" -I -B "$checker" --prefix "$prefix" --source "$source_dir" "$@"; }
+
+check_prefix() {
+    [[ -f $prefix/conda-meta/history && -x $python ]] ||
+        die "Conda prefix is missing or incomplete; inspect the installation log"
+    check_links "$prefix"
+    run "$python" -I -B -c '
+from pathlib import Path
+import sys
+import sysconfig
+
+prefix = Path(sys.argv[1])
+if Path(sys.prefix).resolve() != prefix or sys.version_info[:2] != (3, 10):
+    sys.exit("Unexpected Python prefix or version")
+for key in ("purelib", "platlib", "scripts", "data", "include", "platinclude"):
+    target = Path(sysconfig.get_path(key)).resolve()
+    if not target.is_relative_to(prefix):
+        sys.exit(f"Python installation path {key} escapes the prefix: {target}")
+    print(f"Effective Python installation path {key}: {target}")
+' "$prefix"
+}
 
 check_checkout() {
     [[ -d $source_dir/.git && $(xpl_git rev-parse HEAD) == "$xpl_commit" ]] ||
@@ -197,6 +227,8 @@ check_checkout() {
     [[ -f $source_dir/policy/X_VLA/model.py ]] || die "XPolicyLab strategy source is missing"
 }
 
+[[ ! -e $source_dir/.git/commondir && ! -e $source_dir/.git/objects/info/alternates ]] ||
+    die "XPolicyLab checkout must use its own Git metadata and object storage"
 if [[ $mode == --install ]]; then
     base=$(run "$conda_exe" info --base)
     [[ -x $base/bin/python && $prefix != "$(realpath -e -- "$base")" ]] ||
@@ -221,15 +253,7 @@ if settings["register_envs"] is not False:
             --override-channels --channel https://conda.anaconda.org/conda-forge \
             --solver classic python=3.10 pip
     fi
-    [[ -f $prefix/conda-meta/history && -x $python ]] ||
-        die "Conda prefix is incomplete; inspect the installation log before recovering it"
-    run "$python" -I -B -c '
-import pathlib
-import sys
-
-if pathlib.Path(sys.prefix).resolve() != pathlib.Path(sys.argv[1]) or sys.version_info[:2] != (3, 10):
-    sys.exit("Unexpected Python prefix or version")
-' "$prefix"
+    check_prefix
     if [[ ! -d $source_dir/.git ]]; then
         mkdir -p -- "$source_dir"
         [[ -z $(ls -A -- "$source_dir") ]] || die "XPolicyLab source directory is not empty"
@@ -244,10 +268,12 @@ if pathlib.Path(sys.prefix).resolve() != pathlib.Path(sys.argv[1]) or sys.versio
         xpl_git sparse-checkout set --cone client_server utils policy/X_VLA
         xpl_git checkout --detach "$xpl_commit"
     fi
+else
+    check_prefix
 fi
 
-[[ -f $prefix/conda-meta/history && -x $python ]] || die "project Conda environment is missing"
-check_links "$prefix" "$source_dir"
+[[ -d $source_dir ]] || die "XPolicyLab checkout is missing"
+check_links "$source_dir"
 check_checkout
 actual_pip_cache=$(pip cache dir)
 [[ $(realpath -m -- "$actual_pip_cache") == "$pip_cache" ]] || die "unexpected effective pip cache"
@@ -256,12 +282,12 @@ if [[ $mode == --install ]]; then
     if check && pip check; then
         printf 'Existing environment satisfies the pinned requirements.\n'
     else
-        pip install --only-binary=:all: --no-compile --index-url https://download.pytorch.org/whl/cu128 \
+        pip install --no-user --only-binary=:all: --no-compile --index-url https://download.pytorch.org/whl/cu128 \
             --requirement "$torch_requirements"
-        pip install --only-binary=:all: --no-compile --index-url https://pypi.org/simple \
+        pip install --no-user --only-binary=:all: --no-compile --index-url https://pypi.org/simple \
             --requirement "$requirements"
-        pip install --no-deps --no-build-isolation --no-compile --editable "$source_dir"
-        check_links "$prefix" "$source_dir" "$cache_root"
+        pip install --no-user --no-deps --no-build-isolation --no-compile --editable "$source_dir"
+        for path in "$prefix" "$source_dir" "$cache_root"; do check_links "$path"; done
         pip check
         check
     fi

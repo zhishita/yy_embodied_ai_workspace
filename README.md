@@ -147,13 +147,13 @@
 
 前置条件为 Linux x86-64、Bash、GNU coreutils/findutils、`flock`、Git、已有 Conda 可执行文件和获准的出站网络。首次安装为 Conda 包、CUDA wheel、策略源码和缓存预留约 **15–25 GB**，实际占用取决于依赖求解及缓存复用。`--dry-run` 显示磁盘余量，目录配额仍按所在系统核查。此环境面向策略端，RoboDojo 仿真器有独立运行环境。
 
-在服务器已获准的项目根目录执行下列命令。`pwd -P` 将当前根目录的实际绝对路径作为参数传入。
+将 Git 代码检出在获准的科研工作空间下的 `code/` 子目录。在科研工作空间根目录执行下列命令。脚本从 `code/` 读取依赖清单和验证脚本，从 `--workspace` 定位环境、模型目录、第三方源码、缓存和日志。
 
 ```bash
 xvla_workspace="$(pwd -P)"
-bash scripts/setup_xvla_env.sh --workspace "$xvla_workspace" --dry-run
-bash scripts/setup_xvla_env.sh --workspace "$xvla_workspace" --install
-bash scripts/setup_xvla_env.sh --workspace "$xvla_workspace" --check
+bash "$xvla_workspace/code/scripts/setup_xvla_env.sh" --workspace "$xvla_workspace" --dry-run
+bash "$xvla_workspace/code/scripts/setup_xvla_env.sh" --workspace "$xvla_workspace" --install
+bash "$xvla_workspace/code/scripts/setup_xvla_env.sh" --workspace "$xvla_workspace" --check
 ```
 
 Conda 未通过 `CONDA_EXE` 或 PATH 发现时，在安装命令中附加 `--conda-exe "$conda_executable"`，变量取现有 Conda 可执行文件的绝对路径。安装使用 `envs/xvla/` 绝对前缀。依赖文件分别固定 cu128 的 PyTorch 2.7.0、torchvision 0.22.0、torchaudio 2.7.0，以及 Transformers 4.51.3、PEFT 0.17.1、Accelerate 1.2.1 等直接依赖。脚本以 Python 3.10 和 XPolicyLab `e17e8b0934d193374a1aa16d90c9f0c64ca46d2e` 为准。Python 补丁版和传递依赖以安装日志记录为准。 [CUDA wheel 列表](https://pytorch.org/get-started/previous-versions/#v270) · [XPolicyLab 提交](https://github.com/XPolicyLab/XPolicyLab/commit/e17e8b0934d193374a1aa16d90c9f0c64ca46d2e)
@@ -163,7 +163,7 @@ XPolicyLab 源码稀疏检出到 `repos/XPolicyLab/`，并安装为可编辑包�
 获准使用 GPU 后，先运行 `nvidia-smi` 检查占用，再将获准卡在当前 `CUDA_VISIBLE_DEVICES` 映射下的序号填入 `xvla_gpu`。物理 GPU UUID 和已用显存会在张量探测前显示。
 
 ```bash
-bash scripts/setup_xvla_env.sh --workspace "$xvla_workspace" --check --gpu "${xvla_gpu:?请先设置已授权 GPU 的 CUDA 可见序号}"
+bash "$xvla_workspace/code/scripts/setup_xvla_env.sh" --workspace "$xvla_workspace" --check --gpu "${xvla_gpu:?请先设置已授权 GPU 的 CUDA 可见序号}"
 ```
 
 默认 `--check` 核验 Python、依赖、策略模块、CUDA wheel 和运行时可用性。使用 `--gpu` 时才额外执行轻量张量计算。GPU 检查需要 `nvidia-smi`，并沿用调用者的 GPU 可见范围。超出本脚本的后续策略服务启动需继续沿用项目内缓存设置。
