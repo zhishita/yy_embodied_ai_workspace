@@ -12,7 +12,11 @@ RoboDojo 固定为 `a2bf7a7e640eea2d9df9e8d8b967c809d079ad13`。该树记录的�
 
 仿真端基线为 Python 3.11、Isaac Sim 5.1.0、PyTorch 2.7.0+cu128、Torchvision 0.22.0 cu128、Torchaudio 2.7.0 cu128 和 Warp 1.11.0。Isaac Lab 固定源码声明 `0.54.3`。cuRobo 固定源码的发行名为 `nvidia-curobo`，使用 `cu12` extra，发行版本由源码动态生成。逐项期望值及上游未锁定的依赖见 [预检清单](../configs/robodojo/eval-01a-baseline.json)。[Isaac Lab 版本](https://github.com/yuechen0614/IsaacLab/blob/afca7b09d60d8beb9c1cb28b43066499940b969b/source/isaaclab/config/extension.toml) · [cuRobo 包定义](https://github.com/yuechen0614/curobo/blob/d17b54ce32cba095c0b000c4c58777075d11de0e/pyproject.toml)
 
-按用户提供的现场信息，现有 Python 3.11.15 和 Isaac Sim 5.1.0 的版本满足对应基线。PyTorch 2.10.0、Torchvision 0.25.0 和 Warp 1.12.0 与固定版本不符。Isaac Lab 0.54.3 仅为包版本匹配，Git 所有权阻塞使提交未知。现有 cuRobo 提交与 gitlink 不同。因此现有仿真环境整体复用为 **BLOCKED**，单项安装文件或资产可继续做只读核验。这些是根据提供信息得出的判断，现场元数据报告待运行。X-VLA 策略环境继续独立使用。[DEPLOY-01B 服务器验收](deploy-01b.md#服务器验收)
+按用户提供的现场信息，现有 Python 3.11.15 和 Isaac Sim 5.1.0 的版本满足对应基线。PyTorch 2.10.0、Torchvision 0.25.0 和 Warp 1.12.0 与固定版本不符。Isaac Lab 0.54.3 仅为包版本匹配，Git 所有权阻塞使提交未知。现有 cuRobo 提交与 gitlink 不同。因此现有仿真环境整体复用为 **BLOCKED**，单项安装文件或资产可继续做只读核验。X-VLA 策略环境继续独立使用。[DEPLOY-01B 服务器验收](deploy-01b.md#服务器验收)
+
+## 服务器只读调查验收
+
+用户已确认现场只读调查完成。共检查 **62 项**，其中 **29 项 MATCH、10 项 MISMATCH、18 项 UNKNOWN、5 项 BLOCKED**。现有完整仿真环境不满足固定基线，优先候选仍为独立原生部署加获准资产复用。GPU 渲染隔离、资产兼容性及项目配额待核实，仿真部署尚未验收。现场原始报告保留在科研工作空间。
 
 ## 只读预检与磁盘预算
 

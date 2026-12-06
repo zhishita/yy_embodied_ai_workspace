@@ -1,0 +1,11 @@
+{
+  "robodojo_commit": "a2bf7a7e640eea2d9df9e8d8b967c809d079ad13",
+  "xpolicylab_commit": "e17e8b0934d193374a1aa16d90c9f0c64ca46d2e",
+  "image_size": 16,
+  "action_steps": 30,
+  "max_protocol_frames": 32,
+  "startup_timeout_seconds": 12,
+  "client_timeout_seconds": 15,
+  "shutdown_timeout_seconds": 3,
+  "overall_timeout_seconds": 32
+}

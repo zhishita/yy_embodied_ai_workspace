@@ -107,7 +107,7 @@
 
 - 已完成本地工程初始化和 X-VLA 前期源码调查。
 - X-VLA 独立策略环境已通过目标 Linux 工作空间的安装、核心导入、图像视频处理和单卡 CUDA 张量探测验收。
-- 官方 X-VLA-Pt 的 13 个固定文件已通过 SHA256 验收，单卡离线人工输入推理也已通过服务器验收。RoboDojo 接入处于只读兼容性预检阶段。
+- 官方 X-VLA-Pt 的 13 个固定文件已通过 SHA256 验收，单卡离线人工输入推理也已通过服务器验收。RoboDojo 服务器只读调查已完成，完整仿真环境尚待部署验收。
 - 尚未确定具体科研创新方向、训练参数和正式资源预算。
 
 本节只记录当前已核查的事实，不将计划、推测或待验证事项写成已完成工作。
@@ -218,3 +218,15 @@ read -r -p "输入已授权的仿真环境绝对前缀 " robodojo_prefix
 ```
 
 已有获准目录可分别附加 `--isaaclab-source`、`--curobo-source`、`--isaac-sim-root`、`--assets-root`、`--isaac-assets-root` 和 `--cache-root`。目录存在、包版本匹配和来源匹配是独立证据。脚本退出 0 表示报告已生成，兼容性以逐项状态为准。固定依赖、服务器执行细节及接入限制见 [EVAL-01A 设计](docs/eval-01a.md)。
+
+## 15. XPolicyLab 纯 CPU 策略通信验证
+
+服务器测试另行授权后，在已同步代码的科研工作空间根目录运行。脚本使用已验收的策略 Python 环境和固定 XPolicyLab checkout，启动有界的本机 Mock 客户端和服务端，记录并清理本次子进程。
+
+```bash
+eval_workspace="$(pwd -P)"
+CUDA_VISIBLE_DEVICES="" "$eval_workspace/envs/xvla/bin/python" -I -B \
+  "$eval_workspace/code/scripts/check_xpolicylab_ws.py" --workspace "$eval_workspace"
+```
+
+监听仅限 `127.0.0.1` 和内核分配的临时端口。报告和日志位于 Git 忽略的 `experiments/EVAL-01B/`。协议检查使用人工观测和确定性 Mock 动作，仿真与真实模型服务保持待验收。[实验说明](docs/eval-01b.md)
