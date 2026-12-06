@@ -21,6 +21,10 @@
 # 原始实验输出
 /experiments/*
 !/experiments/.gitkeep
+/research/*
+!/research/.gitkeep
+/reports/*
+!/reports/.gitkeep
 /results/
 outputs/
 runs/

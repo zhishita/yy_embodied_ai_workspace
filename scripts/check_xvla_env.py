@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Check the pinned strategy environment without loading a model."""
+
+import argparse
+import importlib
+import importlib.metadata
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+CORE_IMPORTS = (
+    "torch",
+    "torchvision",
+    "torchaudio",
+    "transformers",
+    "peft",
+    "accelerate",
+    "safetensors",
+    "numpy",
+    "scipy.spatial.transform",
+    "PIL.Image",
+    "einops",
+    "timm",
+    "mmengine.fileio",
+    "av",
+    "pyarrow",
+    "h5py",
+    "cv2",
+    "yaml",
+    "websockets",
+    "msgpack",
+    "msgpack_numpy",
+    "pydantic",
+    "XPolicyLab.client_server.ws.model_server",
+    "XPolicyLab.policy.X_VLA.model",
+)
+
+
+def gpu_ordinal(value: str) -> int:
+    try:
+        ordinal = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("GPU must be a non-negative CUDA ordinal") from exc
+    if ordinal < 0:
+        raise argparse.ArgumentTypeError("GPU must be a non-negative CUDA ordinal")
+    return ordinal
+
+
+def check_versions() -> None:
+    config_dir = Path(__file__).resolve().parents[1] / "configs" / "xvla"
+    errors = []
+    for filename in ("requirements-cu128.txt", "requirements.txt"):
+        for line in (config_dir / filename).read_text(encoding="utf-8").splitlines():
+            spec = line.partition("#")[0].strip()
+            if not spec or spec.startswith("-c "):
+                continue
+            name, expected = spec.split("==", maxsplit=1)
+            try:
+                installed = importlib.metadata.version(name)
+            except importlib.metadata.PackageNotFoundError:
+                installed = "missing"
+            if installed != expected:
+                errors.append(f"{name} {installed}, expected {expected}")
+    if errors:
+        raise RuntimeError("Pinned package versions differ:\n  " + "\n  ".join(errors))
+
+
+def check_gpu(torch, ordinal: int) -> None:
+    if not torch.cuda.is_available() or ordinal >= torch.cuda.device_count():
+        raise RuntimeError(f"cuda:{ordinal} is not visible to PyTorch")
+    device = torch.device(f"cuda:{ordinal}")
+    properties = torch.cuda.get_device_properties(device)
+    uuid = f"GPU-{properties.uuid}"
+    occupancy = subprocess.run(
+        [
+            "nvidia-smi",
+            "--id",
+            uuid,
+            "--query-gpu=uuid,memory.used,memory.free,utilization.gpu",
+            "--format=csv",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    print(occupancy.stdout.strip(), flush=True)
+    result = torch.arange(4, device=device, dtype=torch.float32).square().sum().item()
+    if result != 14.0:
+        raise RuntimeError(f"unexpected CUDA tensor result: {result}")
+    print(f"CUDA tensor check passed on cuda:{ordinal} ({properties.name})")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prefix", type=Path, help="expected Conda prefix")
+    parser.add_argument("--source", type=Path, help="expected XPolicyLab checkout")
+    parser.add_argument("--gpu", type=gpu_ordinal, help="authorized CUDA-visible ordinal for the tensor check")
+    args = parser.parse_args()
+
+    try:
+        if sys.version_info[:2] != (3, 10):
+            raise RuntimeError(f"Python 3.10 is required, found {sys.version.split()[0]}")
+        if args.prefix is not None and Path(sys.prefix).resolve() != args.prefix.resolve():
+            raise RuntimeError("Python is running outside the expected Conda prefix")
+        print(f"Python {sys.version.split()[0]} at {sys.prefix}")
+        check_versions()
+
+        os.environ.setdefault("PYTORCH_NVML_BASED_CUDA_CHECK", "1")
+        xpolicylab = importlib.import_module("XPolicyLab")
+        if args.source is not None and Path(xpolicylab.__file__).resolve().parent != args.source.resolve():
+            raise RuntimeError("XPolicyLab was imported from a different checkout")
+        for name in CORE_IMPORTS:
+            try:
+                importlib.import_module(name)
+            except Exception as exc:
+                raise RuntimeError(f"import {name} failed: {exc}") from exc
+
+        torch = importlib.import_module("torch")
+        if torch.__version__ != "2.7.0+cu128" or torch.version.cuda != "12.8":
+            raise RuntimeError(f"unexpected torch/CUDA build: {torch.__version__}, {torch.version.cuda}")
+        print(f"Core imports passed. PyTorch {torch.__version__}, CUDA build {torch.version.cuda}.")
+        print(f"CUDA runtime available: {torch.cuda.is_available()}")
+        if args.gpu is not None:
+            check_gpu(torch, args.gpu)
+        else:
+            print("CUDA tensor check requires an explicit --gpu.")
+    except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError) as exc:
+        print(f"Environment check failed: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

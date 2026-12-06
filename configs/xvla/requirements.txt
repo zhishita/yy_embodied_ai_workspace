@@ -1,0 +1,28 @@
+-c requirements-cu128.txt
+
+# X-VLA policy, processor, PEFT and data readers
+transformers==4.51.3
+peft==0.17.1
+accelerate==1.2.1
+safetensors==0.4.5
+numpy==1.26.3
+scipy==1.15.0
+pillow==11.3.0
+einops==0.8.1
+timm==1.0.12
+mmengine==0.10.5
+av==14.4.0
+pyarrow==20.0.0
+h5py==3.12.1
+
+# Dependencies declared by the XPolicyLab WebSocket strategy environment
+pyyaml==6.0.2
+opencv-python-headless==4.11.0.86
+websockets==15.0.1
+msgpack==1.1.1
+msgpack-numpy==0.4.8
+pydantic==2.11.7
+
+# Build tools for the editable install of the pinned XPolicyLab checkout
+setuptools==80.9.0
+wheel==0.45.1

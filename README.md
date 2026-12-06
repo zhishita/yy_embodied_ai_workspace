@@ -4,7 +4,7 @@
 
 本项目面向具身智能模型的调研、基模选型、参数高效微调、模型部署、推理评测和科研实验。当前研究主线是在 RoboDojo 评测体系下研究 X-VLA 的适配、性能优化和泛化能力。
 
-项目在 Windows 上开发，通过 GitHub 私有仓库同步经审查的版本，在共享实验室 Linux 服务器上运行实验。两个环境均须遵守 [AGENTS.md](AGENTS.md) 的工作空间边界和操作规范。
+项目在 Windows 上开发，通过公开 GitHub 仓库同步经审查的工程版本，在获准的 Linux 工作空间内运行实验。两个环境均须遵守 [AGENTS.md](AGENTS.md) 的工作空间边界和操作规范。
 
 ## 2. 已确定的技术选型
 
@@ -44,19 +44,18 @@
 
 | 环境 | 工作空间 | 职责 |
 | --- | --- | --- |
-| Windows 本地 | `D:\Projects\yy_embodied_ai_workspace` | 使用本地 Codex 开发代码、编写文档和配置、执行静态检查与轻量测试 |
-| Linux 服务器 | `/data/yy_embodied_ai_workspace` | 使用共享 `ubuntu` 账户，在授权资源上部署模型、训练、推理并运行 RoboDojo 评测 |
-| GitHub 私有仓库 | 待建立 | 保存经审查的代码、配置模板和文档，作为两个环境的版本同步入口 |
+| Windows 本地 | 当前项目工作空间 | 开发代码、编写文档和配置、执行静态检查与轻量测试 |
+| Linux 服务器 | 用户明确授权的项目工作空间 | 在授权资源上部署模型、训练、推理并运行 RoboDojo 评测 |
+| GitHub 公开仓库 | 经审查的公开工程版本 | 同步源码、无敏感信息的配置模板和公开工程文档 |
 
-本地代码和配置使用项目相对路径，或在运行时接收路径参数。远程工作空间的绝对路径用于确认 SSH 操作范围。
+本地代码和配置使用项目相对路径，或在运行时接收路径参数。远程主机、账户和实际工作目录在获准执行时提供。
 
 | 纳入版本管理的本地目录 | 用途 |
 | --- | --- |
 | `configs/` | 无凭据的实验配置和运行模板 |
 | `docs/` | 工程技术文档、操作指南及项目决策记录 |
 | `experiments/` | 保留目录占位，运行记录、配置快照、日志和原始结果默认排除 |
-| `research/` | 研究笔记、方案和技术调研材料 |
-| `reports/` | 经审查的评测报告和科研总结 |
+| `research/`、`reports/` | 目录占位。研究笔记和未发表报告保留在本地，产物默认忽略 |
 | `scripts/` | 可复用的项目脚本，Linux Shell 脚本使用 LF 换行 |
 | `src/` | 项目源码 |
 
@@ -66,11 +65,12 @@
 | `datasets/` | 数据集及其元数据 |
 | `envs/` | 独立 Python 环境 |
 | `experiments/runs/` | 按运行编号保留原始日志、输出、配置快照和结果 |
+| `logs/` | 安装和运行日志 |
 | `models/` | 模型权重及模型相关文件 |
 | `repos/` | 经确认后获取的外部代码仓库 |
 | `tmp/` | 临时文件 |
 
-这些运行目录按需使用。实验配置模板放在 `configs/`，可归档的结果摘要放在 `reports/`。各目录的跟踪规则见 [.gitignore](.gitignore)。
+这些运行目录按需使用。公开的实验配置模板放在 `configs/`。各目录的跟踪规则见 [.gitignore](.gitignore)。
 
 ## 6. 分阶段科研路线与验收标准
 
@@ -105,12 +105,10 @@
 
 截至 2026-12-06，已确认并记录以下状态：
 
-- 迁移前的 README 记录了服务器工作空间和原目录规划。本地初始化阶段未复核服务器状态。
-- Windows 本地已建立 `configs/`、`docs/`、`experiments/`、`reports/`、`research/`、`scripts/`、`src/`，并配置忽略和换行规则。
-- `AGENTS.md` 和本 `README.md` 已更新为双环境开发规范与工程说明。当前待建立 Git 仓库及 GitHub 私有仓库。
-- 尚未确认 X-VLA 的实际运行环境、模型权重位置、RoboDojo 评测入口和 XPolicyLab 接入方式。
+- 已完成本地工程初始化和 X-VLA 前期源码调查，进入独立策略环境准备阶段。
+- 已确定首轮 X-VLA 策略环境的核心依赖版本及 XPolicyLab 提交。安装与 CUDA 环境仍需在目标 Linux 工作空间验证。
 - 尚未完成模型部署、基础推理、RoboDojo 基线评测、微调实验或性能结论。
-- 尚未确定具体科研创新方向、依赖版本、训练参数和正式资源预算。
+- 尚未确定具体科研创新方向、训练参数和正式资源预算。
 
 本节只记录当前已核查的事实，不将计划、推测或待验证事项写成已完成工作。
 
@@ -127,11 +125,9 @@
 
 ### 待验证事项
 
-- X-VLA 官方代码、权重、推理接口和运行依赖。
-- RoboDojo 官方评测规范、任务数据、指标、运行入口和结果格式。
-- XPolicyLab 与 RoboDojo、X-VLA 的兼容性及接入成本。
+- X-VLA 基础权重、XPolicyLab 策略和 RoboDojo 客户端的现场加载与闭环兼容性。
 - 服务器 GPU、磁盘、内存和其他资源的实际可用额度。
-- 独立 Python 环境的具体实现及依赖版本。
+- 独立 Python 环境的实际依赖求解、导入和 CUDA 张量探测。
 - 基础推理和基线评测的最小可行配置。
 - 参数高效微调方法、数据规模、训练参数和对照方案。
 - 具体科研创新问题及其可检验的实验设计。
@@ -141,8 +137,33 @@
 ## 10. 开发流程与版本同步
 
 1. 在 Windows 修改代码、文档和配置，使用轻量样例完成本地静态检查和测试。
-2. 获得相应授权后，通过 GitHub 私有仓库同步。上传前确认目标仓库为私有，审查拟上传的全部文件和提交历史，确认内容中没有凭据、敏感配置或运行资产。
+2. 仅提交适合公开的工程文件。推送前审查拟公开文件、提交和相关历史，核对目标仓库及可见性，汇报结果并等待确认。
 3. 获得远程操作授权后，用 SSH 进入指定 Linux 工作空间。核对目标主机、实际工作目录、操作范围和副作用，检查工作区状态并同步到本次实验明确指定的提交。
-4. 在服务器记录实验对应的提交哈希、模型和依赖版本、配置、数据来源、随机种子及评测条件。原始输出和日志保留在运行目录内。经审查的配置模板、结果摘要和报告经本地审查进入版本库。
+4. 在服务器记录实验对应的提交哈希、模型和依赖版本、配置、数据来源、随机种子及评测条件。原始输出和日志保留在运行目录内。公开工程版本只使用经过审查且无敏感信息的材料。
 
 服务器上产生的代码修复需先保留现场改动并同步到本地审查，再形成供后续实验使用的统一版本。同步前核查两端的工作区状态，避免覆盖未提交的改动。
+
+## 11. 安装 X-VLA 独立策略环境
+
+前置条件为 Linux x86-64、Bash、GNU coreutils/findutils、`flock`、Git、已有 Conda 可执行文件和获准的出站网络。首次安装为 Conda 包、CUDA wheel、策略源码和缓存预留约 **15–25 GB**，实际占用取决于依赖求解及缓存复用。`--dry-run` 显示磁盘余量，目录配额仍按所在系统核查。此环境面向策略端，RoboDojo 仿真器有独立运行环境。
+
+在服务器已获准的项目根目录执行下列命令。`pwd -P` 将当前根目录的实际绝对路径作为参数传入。
+
+```bash
+xvla_workspace="$(pwd -P)"
+bash scripts/setup_xvla_env.sh --workspace "$xvla_workspace" --dry-run
+bash scripts/setup_xvla_env.sh --workspace "$xvla_workspace" --install
+bash scripts/setup_xvla_env.sh --workspace "$xvla_workspace" --check
+```
+
+Conda 未通过 `CONDA_EXE` 或 PATH 发现时，在安装命令中附加 `--conda-exe "$conda_executable"`，变量取现有 Conda 可执行文件的绝对路径。安装使用 `envs/xvla/` 绝对前缀。依赖文件分别固定 cu128 的 PyTorch 2.7.0、torchvision 0.22.0、torchaudio 2.7.0，以及 Transformers 4.51.3、PEFT 0.17.1、Accelerate 1.2.1 等直接依赖。脚本以 Python 3.10 和 XPolicyLab `e17e8b0934d193374a1aa16d90c9f0c64ca46d2e` 为准。Python 补丁版和传递依赖以安装日志记录为准。 [CUDA wheel 列表](https://pytorch.org/get-started/previous-versions/#v270) · [XPolicyLab 提交](https://github.com/XPolicyLab/XPolicyLab/commit/e17e8b0934d193374a1aa16d90c9f0c64ca46d2e)
+
+XPolicyLab 源码稀疏检出到 `repos/XPolicyLab/`，并安装为可编辑包。Conda、pip、Hugging Face、Xet、Torch、CUDA 及 Python 缓存归入 `cache/xvla/`，临时文件归入 `tmp/xvla/`。安装和核验子进程使用项目内的缓存配置和文件位置。`logs/xvla/install.*.log` 记录有效的 Conda 和 pip 缓存路径、环境校验和依赖版本。重复安装先验证已有前缀和源码提交，符合要求时跳过安装。若 Conda 前缀只创建了一部分，脚本会停下并保留现场。模型权重由独立的后续步骤管理。
+
+获准使用 GPU 后，先运行 `nvidia-smi` 检查占用，再将获准卡在当前 `CUDA_VISIBLE_DEVICES` 映射下的序号填入 `xvla_gpu`。物理 GPU UUID 和已用显存会在张量探测前显示。
+
+```bash
+bash scripts/setup_xvla_env.sh --workspace "$xvla_workspace" --check --gpu "${xvla_gpu:?请先设置已授权 GPU 的 CUDA 可见序号}"
+```
+
+默认 `--check` 核验 Python、依赖、策略模块、CUDA wheel 和运行时可用性。使用 `--gpu` 时才额外执行轻量张量计算。GPU 检查需要 `nvidia-smi`，并沿用调用者的 GPU 可见范围。超出本脚本的后续策略服务启动需继续沿用项目内缓存设置。
