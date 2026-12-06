@@ -107,7 +107,7 @@
 
 - 已完成本地工程初始化和 X-VLA 前期源码调查。
 - X-VLA 独立策略环境已通过目标 Linux 工作空间的安装、核心导入、图像视频处理和单卡 CUDA 张量探测验收。
-- 尚未完成模型部署、基础推理、RoboDojo 基线评测、微调实验或性能结论。
+- 官方 X-VLA-Pt 基础模型的 13 个固定文件已通过目标工作空间的 SHA256 验收。单卡推理、RoboDojo 基线评测和微调实验尚待执行。
 - 尚未确定具体科研创新方向、训练参数和正式资源预算。
 
 本节只记录当前已核查的事实，不将计划、推测或待验证事项写成已完成工作。
@@ -127,7 +127,7 @@
 
 - X-VLA 基础权重、XPolicyLab 策略和 RoboDojo 客户端的现场加载与闭环兼容性。
 - 服务器 GPU、磁盘、内存和其他资源的实际可用额度。
-- 固定版本基础权重在目标工作空间内的完整下载和离线核验。
+- 固定版本基础权重在目标工作空间内的单卡加载和人工输入推理。
 - 基础推理和基线评测的最小可行配置。
 - 参数高效微调方法、数据规模、训练参数和对照方案。
 - 具体科研创新问题及其可检验的实验设计。
@@ -186,3 +186,20 @@ xvla_downloader="$xvla_workspace/code/scripts/download_xvla_model.py"
 完整文件共 **3,521,716,119 字节（3.28 GiB）**。首次下载需要至少 **3.78 GiB** 可用空间，含 512 MiB 余量。重跑时按尚未验真的文件全尺寸保守核算，以便服务端无法续传时仍有足够空间。确认文件系统余量和用户配额均充足。模型目录与下载缓存应位于同一文件系统，以原子重命名发布校验通过的文件，避免保留第二份完整权重。
 
 下载暂存、独立 HOME、HF 和 Xet 缓存均在 `cache/xvla/model-download/`。临时文件在 `tmp/xvla/model-download/`，每次下载的验真结果在 `logs/xvla/model-download/run.*.log`。Xet 加速关闭，下载进程使用匿名 HTTP。模型、缓存和原始日志由 Git 忽略。模型目录仅存放固定清单中的文件。将其他文件放到独立目录。验收依据见 [DEPLOY-01A 实验记录](docs/deploy-01a.md)。
+
+## 13. X-VLA-Pt 单卡离线推理
+
+在已授权的 Linux 科研工作空间根目录运行。`--dry-run` 核验独立环境、固定源码与全部 13 个模型文件，不触碰 CUDA。实际运行必须输入已获授权的完整 RTX 4090 UUID。如果调用环境已有 `CUDA_VISIBLE_DEVICES` 限制，脚本只接受其中明确列出的 UUID，不会扩大可见范围。
+
+```bash
+xvla_workspace="$(pwd -P)"
+xvla_python="$xvla_workspace/envs/xvla/bin/python"
+xvla_smoke="$xvla_workspace/code/scripts/run_xvla_smoke.py"
+"$xvla_python" -I -B "$xvla_smoke" --workspace "$xvla_workspace" --dry-run &&
+  read -r -p "输入已授权的 GPU UUID " xvla_gpu_uuid &&
+  "$xvla_python" -I -B "$xvla_smoke" --workspace "$xvla_workspace" --run --gpu-uuid "$xvla_gpu_uuid"
+```
+
+执行前检查选定 GPU 的进程、利用率和空闲显存，默认要求至少 8 GiB 空闲。离线加载本地模型，以 FP32 执行一次首次推理、一次预热和一次预热后推理。失败时直接退出，不切换 GPU 或精度。全部参数见 [实验配置](configs/xvla/smoke-inference.json)。
+
+输入、三次原始动作及转换结果、机器可读 `report.json` 和 `run.log` 保存在 Git 忽略的 `experiments/DEPLOY-01B/` 下。验收依据见 [DEPLOY-01B 实验记录](docs/deploy-01b.md)。人工输入用于验证运行链路。

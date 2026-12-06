@@ -1,0 +1,20 @@
+{
+  "model_revision": "c1c4a64a7e03ac5b95c468bf1578f3d03651b53b",
+  "xpolicylab_commit": "e17e8b0934d193374a1aa16d90c9f0c64ca46d2e",
+  "dtype": "float32",
+  "batch_size": 1,
+  "domain_id": 0,
+  "steps": 10,
+  "seed": 2026,
+  "warmup_calls": 1,
+  "cpu_threads": 2,
+  "minimum_free_gpu_mib": 8192,
+  "instruction": "Move both grippers toward the center of the table.",
+  "image_size": 224,
+  "state": {
+    "left_ee_pose": [0.35, 0.25, 0.45, 1.0, 0.0, 0.0, 0.0],
+    "left_ee_joint_state": [0.25],
+    "right_ee_pose": [0.35, -0.25, 0.45, 0.9238795325, 0.0, 0.0, 0.3826834324],
+    "right_ee_joint_state": [0.75]
+  }
+}
