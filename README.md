@@ -107,7 +107,7 @@
 
 - 已完成本地工程初始化和 X-VLA 前期源码调查。
 - X-VLA 独立策略环境已通过目标 Linux 工作空间的安装、核心导入、图像视频处理和单卡 CUDA 张量探测验收。
-- 官方 X-VLA-Pt 基础模型的 13 个固定文件已通过目标工作空间的 SHA256 验收。单卡推理、RoboDojo 基线评测和微调实验尚待执行。
+- 官方 X-VLA-Pt 的 13 个固定文件已通过 SHA256 验收，单卡离线人工输入推理也已通过服务器验收。RoboDojo 接入处于只读兼容性预检阶段。
 - 尚未确定具体科研创新方向、训练参数和正式资源预算。
 
 本节只记录当前已核查的事实，不将计划、推测或待验证事项写成已完成工作。
@@ -127,7 +127,7 @@
 
 - X-VLA 基础权重、XPolicyLab 策略和 RoboDojo 客户端的现场加载与闭环兼容性。
 - 服务器 GPU、磁盘、内存和其他资源的实际可用额度。
-- 固定版本基础权重在目标工作空间内的单卡加载和人工输入推理。
+- RoboDojo 仿真环境的固定版本兼容性、单卡 RTX 安全边界和真实观测下的动作语义。
 - 基础推理和基线评测的最小可行配置。
 - 参数高效微调方法、数据规模、训练参数和对照方案。
 - 具体科研创新问题及其可检验的实验设计。
@@ -203,3 +203,18 @@ xvla_smoke="$xvla_workspace/code/scripts/run_xvla_smoke.py"
 执行前检查选定 GPU 的进程、利用率和空闲显存，默认要求至少 8 GiB 空闲。离线加载本地模型，以 FP32 执行一次首次推理、一次预热和一次预热后推理。失败时直接退出，不切换 GPU 或精度。全部参数见 [实验配置](configs/xvla/smoke-inference.json)。
 
 输入、三次原始动作及转换结果、机器可读 `report.json` 和 `run.log` 保存在 Git 忽略的 `experiments/DEPLOY-01B/` 下。验收依据见 [DEPLOY-01B 实验记录](docs/deploy-01b.md)。人工输入用于验证运行链路。
+
+## 14. RoboDojo 仿真环境只读预检
+
+使用已验收策略环境的 Python 运行标准库预检工具。通过参数传入明确授权的**仿真环境**绝对前缀和已有源码或资产的实际目录。两套环境保持独立。预检只读取指定元数据，不执行目标环境的 Python，不启动 Kit、CUDA、Vulkan、Docker 或策略服务。
+
+```bash
+eval_workspace="$(pwd -P)"
+read -r -p "输入已授权的仿真环境绝对前缀 " robodojo_prefix
+"$eval_workspace/envs/xvla/bin/python" -I -S -B \
+  "$eval_workspace/code/scripts/check_robodojo_environment.py" \
+  --workspace "$eval_workspace" --env-prefix "$robodojo_prefix" \
+  --xpolicylab-source "$eval_workspace/repos/XPolicyLab" --json
+```
+
+已有获准目录可分别附加 `--isaaclab-source`、`--curobo-source`、`--isaac-sim-root`、`--assets-root`、`--isaac-assets-root` 和 `--cache-root`。目录存在、包版本匹配和来源匹配是独立证据。脚本退出 0 表示报告已生成，兼容性以逐项状态为准。固定依赖、服务器执行细节及接入限制见 [EVAL-01A 设计](docs/eval-01a.md)。

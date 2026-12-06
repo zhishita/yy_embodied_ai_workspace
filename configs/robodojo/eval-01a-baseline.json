@@ -1,0 +1,84 @@
+{
+  "robodojo": {
+    "url": "https://github.com/RoboDojo-Benchmark/RoboDojo",
+    "commit": "a2bf7a7e640eea2d9df9e8d8b967c809d079ad13"
+  },
+  "submodules": {
+    "isaaclab": {
+      "path": "third_party/IsaacLab",
+      "url": "https://github.com/yuechen0614/IsaacLab",
+      "commit": "afca7b09d60d8beb9c1cb28b43066499940b969b",
+      "editable_subdir": "source/isaaclab"
+    },
+    "nvidia-curobo": {
+      "path": "third_party/curobo",
+      "url": "https://github.com/yuechen0614/curobo",
+      "commit": "d17b54ce32cba095c0b000c4c58777075d11de0e",
+      "editable_subdir": ".",
+      "extra": "cu12"
+    },
+    "XPolicyLab": {
+      "path": "XPolicyLab",
+      "url": "https://github.com/XPolicyLab/XPolicyLab",
+      "commit": "e17e8b0934d193374a1aa16d90c9f0c64ca46d2e"
+    }
+  },
+  "python_minor": "3.11",
+  "isaacsim_extras": ["all", "extscache"],
+  "packages": {
+    "isaacsim": "5.1.0",
+    "isaaclab": "0.54.3",
+    "nvidia-curobo": "present",
+    "torch": "2.7.0+cu128",
+    "torchvision": "0.22.0+cu128",
+    "torchaudio": "2.7.0+cu128",
+    "warp-lang": "1.11.0",
+    "numpy": "1.26.0",
+    "scipy": "1.15.3",
+    "packaging": "23.0",
+    "typing-extensions": "4.12.2",
+    "filelock": "3.13.1",
+    "websockets": "12.0",
+    "click": "8.1.7",
+    "psutil": "5.9.8",
+    "wheel": "0.45.1",
+    "starlette": "0.45.3",
+    "virtualenv": "20.30.0",
+    "opencv-python-headless": "4.11.0.86",
+    "onnx": ">=1.18,<1.22",
+    "ipython": "<9",
+    "pillow": "present",
+    "matplotlib": "present",
+    "scikit-learn": "present",
+    "huggingface-hub": "present",
+    "transforms3d": "present",
+    "ffmpeg": "present",
+    "open3d": "present",
+    "msgpack-numpy": "present",
+    "msgpack": "present",
+    "omegaconf": "present",
+    "pyyaml": "present"
+  },
+  "isaacsim_extension_metadata": ["isaacsim-extscache-physics", "isaacsim-extscache-kit", "isaacsim-extscache-kit-sdk"],
+  "system_packages": {
+    "native_installer": ["cmake", "build-essential", "ffmpeg"],
+    "headless_runtime": ["libvulkan1", "libegl1", "libgl1", "libxt6"],
+    "later_diagnostics": ["vulkan-tools"]
+  },
+  "platform": {
+    "linux_arch": "x86_64",
+    "ubuntu_versions": ["22.04", "24.04"],
+    "robodojo_docker_cuda_driver_branch": 570,
+    "isaacsim_tested_linux_driver": "580.65.06"
+  },
+  "asset_directories": {
+    "RoboDojo": ["Robots", "Object/RoboDojo", "Eval_Layout/RoboDojo", "Material"],
+    "Isaac Sim USD mirror": ["Isaac", "NVIDIA"]
+  },
+  "disk_plans": [
+    {"plan": "reuse_verified_install_and_assets", "basis": "planning estimate", "additional_gib": [5, 20]},
+    {"plan": "isolated_native_with_authorized_asset_reuse", "basis": "planning estimate", "additional_gib": [50, 100]},
+    {"plan": "isolated_native_with_asset_copy", "basis": "planning estimate plus measured asset bytes", "additional_gib": [50, 100]},
+    {"plan": "docker", "basis": "upstream Docker README estimate", "image_gb": 200, "build_free_gb_at_least": 300}
+  ]
+}
