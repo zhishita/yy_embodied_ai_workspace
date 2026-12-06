@@ -72,6 +72,7 @@ bytecode_cache="$cache_root/pycache"
 xdg_home="$cache_root/xdg"
 managed="$cache_root/managed"
 checker="$code_root/scripts/check_xvla_env.py"
+conda_path_check="$code_root/scripts/check_conda_paths.py"
 torch_requirements="$code_root/configs/xvla/requirements-cu128.txt"
 requirements="$code_root/configs/xvla/requirements.txt"
 xpl_commit=e17e8b0934d193374a1aa16d90c9f0c64ca46d2e
@@ -91,7 +92,7 @@ done
 for path in "$prefix" "$model_dir" "$source_dir" "$cache_root" "$temp_root" "$log_root"; do
     [[ $code_root != "$path" && $code_root != "$path/"* ]] || die "code root overlaps a runtime directory: $path"
 done
-for path in "$checker" "$torch_requirements" "$requirements"; do
+for path in "$checker" "$conda_path_check" "$torch_requirements" "$requirements"; do
     [[ -f $path && $(realpath -e -- "$path") == "$path" ]] || die "required code file missing or linked: $path"
 done
 
@@ -234,19 +235,7 @@ if [[ $mode == --install ]]; then
     [[ -x $base/bin/python && $prefix != "$(realpath -e -- "$base")" ]] ||
         die "could not validate the Conda base interpreter and target prefix"
     run "$conda_exe" config --show pkgs_dirs envs_dirs register_envs --json |
-        run "$base/bin/python" -I -B -c '
-import json
-import os
-import sys
-
-settings = json.load(sys.stdin)
-for setting, target in zip(("pkgs_dirs", "envs_dirs"), sys.argv[1:]):
-    if [os.path.realpath(p) for p in settings[setting]] != [target]:
-        sys.exit(f"Unexpected effective Conda {setting}")
-    print(f"Effective Conda {setting}: {target}")
-if settings["register_envs"] is not False:
-    sys.exit("Conda environment registration must be disabled")
-' "$conda_cache" "$workspace/envs"
+        run "$base/bin/python" -I -B "$conda_path_check" "$conda_cache" "$workspace/envs" "$base" "$process_home"
 
     if [[ ! -e $prefix ]]; then
         run "$conda_exe" create --yes --prefix "$prefix" --copy --no-default-packages --no-pin \
