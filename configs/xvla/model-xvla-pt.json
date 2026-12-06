@@ -1,0 +1,49 @@
+{
+  "repo_id": "2toINF/X-VLA-Pt",
+  "revision": "c1c4a64a7e03ac5b95c468bf1578f3d03651b53b",
+  "files": [
+    {"name": "action_hub.py", "size": 9865, "sha256": "3a166b9685194fd7beaa5375e506683a00992d31ca3494dcb4cfd01c356599ce"},
+    {"name": "config.json", "size": 2724, "sha256": "b267fac2e018e979088a65b11c62808c2549b9311ffa21db7c863e10af81d914"},
+    {"name": "configuration_florence2.py", "size": 15119, "sha256": "de2e45a975b3582de05d2f4d963a3e9f9a3d20dccf78d28e0052932a0be93bdf"},
+    {"name": "configuration_xvla.py", "size": 3389, "sha256": "7b65fea79c870a5c5c3741a2085def160541f4ba7c73dafbd9369e64620702fe"},
+    {"name": "modeling_florence2.py", "size": 127461, "sha256": "ebed9223ee776c142de962ea71eaa30a0bf1f55e728de136dc7fe13ef830f4af"},
+    {"name": "modeling_xvla.py", "size": 11691, "sha256": "7ba495ce1f0e8af625be12e9aef953040276a1846ee08153132e67a97d0833dc"},
+    {"name": "preprocessor_config.json", "size": 766, "sha256": "0a4e041cb57d07f735844a3d06a89bace2c9eb2a46eb6ddc2e6fbdae17504692"},
+    {"name": "processing_xvla.py", "size": 7465, "sha256": "f75d213f3897d87a896ffdc014d4075d9bc374d67a38a098e4c007b3b884d1b6"},
+    {"name": "tokenizer.json", "size": 1355863, "sha256": "847bbeab6174d66a88898f729d52fa8d355fafe1bea101cf960dd404581df70e"},
+    {"name": "tokenizer_config.json", "size": 34, "sha256": "79ffcf43af8ebda99d165f61d243180da2e2639952e41e71e11611c18770489c"},
+    {"name": "transformer.py", "size": 13686, "sha256": "337f4c61a88d033da7e8cef6e6ae9efcd978d3540983c5de70a23f445141c308"},
+    {"name": "vocab.json", "size": 1099884, "sha256": "394fdc63c71aabe0a9b97117f5d62fb5fcc4d59b2b3ea929a3929e6a53217b3c"},
+    {"name": "model.safetensors", "size": 3519068172, "sha256": "433acffc992f457b1737d35ae20f81a895521f38eadaf03c736b6c0b0af1c93e"}
+  ],
+  "config_checks": {
+    "config.json": {
+      "model_type": "xvla",
+      "architectures": [
+        "XVLA"
+      ],
+      "auto_map": {
+        "AutoConfig": "configuration_xvla.XVLAConfig",
+        "AutoModel": "modeling_xvla.XVLA"
+      },
+      "action_mode": "ee6d",
+      "num_actions": 30,
+      "num_domains": 30,
+      "florence_config.model_type": "florence2"
+    },
+    "preprocessor_config.json": {
+      "processor_class": "XVLAProcessor",
+      "auto_map": {
+        "AutoProcessor": "processing_xvla.XVLAProcessor"
+      },
+      "image_processor_type": "CLIPImageProcessor",
+      "size": {
+        "height": 224,
+        "width": 224
+      }
+    },
+    "tokenizer_config.json": {
+      "model_max_length": 1024
+    }
+  }
+}

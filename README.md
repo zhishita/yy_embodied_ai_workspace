@@ -105,8 +105,8 @@
 
 截至 2026-12-06，已确认并记录以下状态：
 
-- 已完成本地工程初始化和 X-VLA 前期源码调查，进入独立策略环境准备阶段。
-- 已确定首轮 X-VLA 策略环境的核心依赖版本及 XPolicyLab 提交。安装与 CUDA 环境仍需在目标 Linux 工作空间验证。
+- 已完成本地工程初始化和 X-VLA 前期源码调查。
+- X-VLA 独立策略环境已通过目标 Linux 工作空间的安装、核心导入、图像视频处理和单卡 CUDA 张量探测验收。
 - 尚未完成模型部署、基础推理、RoboDojo 基线评测、微调实验或性能结论。
 - 尚未确定具体科研创新方向、训练参数和正式资源预算。
 
@@ -127,7 +127,7 @@
 
 - X-VLA 基础权重、XPolicyLab 策略和 RoboDojo 客户端的现场加载与闭环兼容性。
 - 服务器 GPU、磁盘、内存和其他资源的实际可用额度。
-- 独立 Python 环境的实际依赖求解、导入和 CUDA 张量探测。
+- 固定版本基础权重在目标工作空间内的完整下载和离线核验。
 - 基础推理和基线评测的最小可行配置。
 - 参数高效微调方法、数据规模、训练参数和对照方案。
 - 具体科研创新问题及其可检验的实验设计。
@@ -167,3 +167,22 @@ bash "$xvla_workspace/code/scripts/setup_xvla_env.sh" --workspace "$xvla_workspa
 ```
 
 默认 `--check` 核验 Python、依赖、策略模块、CUDA wheel 和运行时可用性。使用 `--gpu` 时才额外执行轻量张量计算。GPU 检查需要 `nvidia-smi`，并沿用调用者的 GPU 可见范围。超出本脚本的后续策略服务启动需继续沿用项目内缓存设置。
+
+## 12. 下载并验证 X-VLA-Pt 基础模型
+
+在具有授权出站网络的 Linux 工作空间根目录执行。继续使用已验收的独立环境及其 `huggingface_hub`。下载固定为官方 `2toINF/X-VLA-Pt` 提交 `c1c4a64a7e03ac5b95c468bf1578f3d03651b53b`。允许的 13 个文件、字节数、各文件 SHA256 和配置字段见 [模型清单](configs/xvla/model-xvla-pt.json)。[官方文件目录](https://huggingface.co/2toINF/X-VLA-Pt/tree/c1c4a64a7e03ac5b95c468bf1578f3d03651b53b)
+
+```bash
+xvla_workspace="$(pwd -P)"
+xvla_python="$xvla_workspace/envs/xvla/bin/python"
+xvla_downloader="$xvla_workspace/code/scripts/download_xvla_model.py"
+"$xvla_python" -I -B "$xvla_downloader" --workspace "$xvla_workspace" --dry-run &&
+  "$xvla_python" -I -B "$xvla_downloader" --workspace "$xvla_workspace" --download &&
+  "$xvla_python" -I -B "$xvla_downloader" --workspace "$xvla_workspace" --verify
+```
+
+`--dry-run` 显示文件、路径和磁盘余量。`--download` 匿名串行下载，校验每个文件后才将其移入 `models/X-VLA-Pt/`。`--verify` 离线核对目录、字节数、SHA256 和选定配置字段。规划和离线验证只读。`--download` 中断后运行同一命令即可复用已验真的文件，Hugging Face 下载器会在服务端支持时续传未完成的文件。整个过程只读取模型源码的字节，不导入模型、不执行源码、不占用 GPU。
+
+完整文件共 **3,521,716,119 字节（3.28 GiB）**。首次下载需要至少 **3.78 GiB** 可用空间，含 512 MiB 余量。重跑时按尚未验真的文件全尺寸保守核算，以便服务端无法续传时仍有足够空间。确认文件系统余量和用户配额均充足。模型目录与下载缓存应位于同一文件系统，以原子重命名发布校验通过的文件，避免保留第二份完整权重。
+
+下载暂存、独立 HOME、HF 和 Xet 缓存均在 `cache/xvla/model-download/`。临时文件在 `tmp/xvla/model-download/`，每次下载的验真结果在 `logs/xvla/model-download/run.*.log`。Xet 加速关闭，下载进程使用匿名 HTTP。模型、缓存和原始日志由 Git 忽略。模型目录仅存放固定清单中的文件。将其他文件放到独立目录。验收依据见 [DEPLOY-01A 实验记录](docs/deploy-01a.md)。
