@@ -30,6 +30,7 @@ CONFIG_PATH = CODE_ROOT / "configs" / "xvla" / "eval-01c-01.json"
 REVISION = "c1c4a64a7e03ac5b95c468bf1578f3d03651b53b"
 XPOLICYLAB = "e17e8b0934d193374a1aa16d90c9f0c64ca46d2e"
 SEQUENCE = (("hello", None), ("reset", None), ("call", "update_obs"), ("call", "get_action"), ("close", None))
+MINIMUM_HOST_MEMORY_BYTES = 12 * 1024**3
 
 
 def read_json(path: Path) -> dict:
@@ -84,6 +85,24 @@ def preflight(paths: dict, report=print) -> dict[str, str]:
         raise RuntimeError("Unexpected model identity")
     verify_files(manifest, paths["model"], report)
     return versions
+
+
+def check_host_memory(report: dict, meminfo: Path = Path("/proc/meminfo")) -> None:
+    report["phase"] = "host_memory_preflight"
+    result = {"available_bytes": None, "minimum_bytes": MINIMUM_HOST_MEMORY_BYTES, "status": "unavailable"}
+    report["host_memory_preflight"] = result
+    try:
+        with meminfo.open(encoding="ascii") as lines:
+            value, unit = next(line.partition(":")[2].split() for line in lines if line.startswith("MemAvailable:"))
+        if unit != "kB" or not value.isdecimal():
+            raise ValueError("Invalid MemAvailable field")
+        available = int(value) * 1024
+    except (OSError, ValueError, StopIteration) as exc:
+        raise RuntimeError("Could not verify Linux MemAvailable before loading the model") from exc
+    result["available_bytes"] = available
+    result["status"] = "passed" if available >= MINIMUM_HOST_MEMORY_BYTES else "insufficient"
+    if available < MINIMUM_HOST_MEMORY_BYTES:
+        raise RuntimeError("Host MemAvailable is below the 12 GiB startup minimum")
 
 
 def worker_env(role: str, cache: Path, tmp: Path, gpu: str, inherited) -> dict:
@@ -144,6 +163,7 @@ async def serve_policy(out: Path, paths: dict, settings: dict, config: dict, ses
         if os.environ.get("CUDA_VISIBLE_DEVICES") != gpu:
             raise RuntimeError("The policy worker must expose exactly the authorized GPU")
         report["dependencies"] = preflight(paths, lambda message: print(message, flush=True))
+        check_host_memory(report)
         smoke.check_gpu_preflight(config, gpu, report)
 
         import numpy as np
@@ -278,10 +298,12 @@ def supervise(workspace: Path, out: Path, paths: dict, settings: dict, gpu: str,
 
     try:
         server = start_worker("server")
-        port = ws.wait_ready(server, out, min(settings["startup_timeout_seconds"], max(0, deadline - time.monotonic())))
+        timeout = min(settings["startup_timeout_seconds"], max(0, deadline - time.monotonic()))
+        port = ws.wait_ready(server, out, timeout, own_group=own_groups)
         report["binding"] = {"host": ws.HOST, "requested_port": 0, "assigned_port": port}
         client = start_worker("client")
-        if client.wait(timeout=min(settings["client_timeout_seconds"], max(0, deadline - time.monotonic()))) != 0:
+        timeout = min(settings["client_timeout_seconds"], max(0, deadline - time.monotonic()))
+        if ws.wait_worker(client, timeout, own_group=own_groups) != 0:
             raise RuntimeError("Policy client failed. See the private client log")
     except (Exception, KeyboardInterrupt) as exc:
         report["error"] = exception_details(exc)

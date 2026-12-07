@@ -245,6 +245,51 @@ class RealPolicyEntryTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "receipts differ"):
             entry.compare_receipts(server, client | {"action_sha256": "altered"})
 
+    def test_host_memory_preflight_records_actual_value_and_enforces_12_gib(self):
+        path = self.directory / "meminfo"
+        minimum = 12 * 1024**3
+        path.write_text(f"MemFree: 500 kB\nMemAvailable: {minimum // 1024} kB\n")
+        report = {}
+        entry.check_host_memory(report, path)
+        self.assertEqual(report["host_memory_preflight"], {
+            "available_bytes": minimum, "minimum_bytes": minimum, "status": "passed",
+        })
+        path.write_text(f"MemFree: {minimum // 1024} kB\nMemAvailable: {minimum // 1024 - 1} kB\n")
+        with self.assertRaisesRegex(RuntimeError, "12 GiB"):
+            entry.check_host_memory(report, path)
+        self.assertEqual(report["host_memory_preflight"], {
+            "available_bytes": minimum - 1024, "minimum_bytes": minimum, "status": "insufficient",
+        })
+
+    def test_host_memory_preflight_fails_closed_on_missing_or_invalid_data(self):
+        path = self.directory / "meminfo"
+        report = {}
+        for content in (None, "MemFree: 123 kB\n", "MemAvailable: 543 MB\n", "MemAvailable: -1 kB\n"):
+            with self.subTest(content=content):
+                if content is not None:
+                    path.write_text(content)
+                with self.assertRaisesRegex(RuntimeError, "MemAvailable"):
+                    entry.check_host_memory(report, path)
+                self.assertIsNone(report["host_memory_preflight"]["available_bytes"])
+                self.assertEqual(report["host_memory_preflight"]["status"], "unavailable")
+
+    def test_policy_worker_records_memory_rejection_before_gpu_preflight(self):
+        settings, config = entry.read_configs()
+        path = self.directory / "meminfo"
+        path.write_text("MemAvailable: 100 kB\n")
+        gpu = "GPU-00000000-0000-0000-0000-000000000001"
+        check_memory = entry.check_host_memory
+        with (patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": gpu}), patch.object(entry, "preflight", return_value={}),
+              patch.object(entry, "check_host_memory", side_effect=lambda report: check_memory(report, path)),
+              patch.object(smoke, "check_gpu_preflight") as gpu_preflight):
+            with self.assertRaisesRegex(RuntimeError, "12 GiB"):
+                entry.serve_policy(self.directory, {}, settings, config, {"gpu_uuid": gpu}).send(None)
+        gpu_preflight.assert_not_called()
+        report = entry.read_json(self.directory / "server.json")
+        self.assertEqual(report["phase"], "host_memory_preflight")
+        self.assertEqual(report["host_memory_preflight"]["available_bytes"], 100 * 1024)
+        self.assertEqual(report["host_memory_preflight"]["status"], "insufficient")
+
     def test_cleanup_escalates_only_via_the_owned_process_handle(self):
         expired = subprocess.TimeoutExpired("fixture", 1)
         worker = Mock(pid=17)
@@ -256,16 +301,34 @@ class RealPolicyEntryTest(unittest.TestCase):
         worker.kill.assert_called_once_with()
         self.assertEqual(worker.wait.call_count, 3)
 
-    def test_group_cleanup_kills_owned_helpers_that_outlive_the_worker(self):
-        worker = Mock(pid=17)
-        worker.poll.return_value = None
-        worker.wait.side_effect = [subprocess.TimeoutExpired("fixture", 1), -15]
+    def test_group_cleanup_does_not_claim_release_if_helpers_are_unconfirmed(self):
+        worker = Mock(pid=17, returncode=None)
+        report = {}
         with (patch.object(entry.ws.os, "killpg", create=True) as kill,
-              patch.object(entry.ws.signal, "SIGKILL", 9, create=True)):
-            info = entry.ws.stop_worker(worker, 1, own_group=True)
-        self.assertEqual(info["cleanup"], "terminate")
+              patch.object(entry.ws.signal, "SIGKILL", 9, create=True),
+              patch.object(entry.ws.os, "getpgid", return_value=17, create=True),
+              patch.object(entry.ws.os, "getsid", return_value=17, create=True),
+              patch.object(entry.ws, "worker_exit_code", return_value=0),
+              patch.object(entry.ws, "session_has_live_helpers", return_value=True)):
+            entry.ws.cleanup_workers(self.directory, None, worker, None, 0, report, own_groups=True)
+        self.assertFalse(report["owned_processes_exited"])
+        self.assertFalse(report["server_process"]["group_exited"])
+        self.assertEqual(report["server_process"]["cleanup"], "deadline_exceeded")
         self.assertEqual([call.args for call in kill.call_args_list], [(17, signal.SIGTERM), (17, 9)])
         worker.terminate.assert_not_called()
+
+    def test_helper_with_exited_main_thread_still_counts_if_other_threads_are_alive(self):
+        helper = self.directory / "23"
+        helper.mkdir()
+        fields = ["Z", "1", "17", "17", *(["0"] * 13), "2"]
+        stat = helper / "stat"
+        with (patch.object(entry.ws, "Path", return_value=self.directory),
+              patch.object(entry.ws.os, "getsid", return_value=17, create=True)):
+            stat.write_text("23 (helper) " + " ".join(fields))
+            self.assertTrue(entry.ws.session_has_live_helpers(17))
+            fields[-1] = "1"
+            stat.write_text("23 (helper) " + " ".join(fields))
+            self.assertFalse(entry.ws.session_has_live_helpers(17))
 
     def test_startup_timeout_cleans_only_the_owned_worker_and_preserves_failure_report(self):
         output = self.directory / "output"
@@ -276,7 +339,7 @@ class RealPolicyEntryTest(unittest.TestCase):
                       "deadline = time.monotonic() + 10\n"
                       "while not Path(sys.argv[1]).exists() and time.monotonic() < deadline: time.sleep(.03)\n")
         code = [sys.executable, "-I", "-B", "-c", child_code]
-        child = subprocess.Popen([*code, str(output / "stop.request")])
+        child = subprocess.Popen([*code, str(output / "stop.request")], start_new_session=sys.platform == "linux")
         unrelated = subprocess.Popen([*code, str(self.directory / "unrelated")])
         try:
             with (patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": gpu}), patch.object(entry.ws, "launch", return_value=child) as launch,

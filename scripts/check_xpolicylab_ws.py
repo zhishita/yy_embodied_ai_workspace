@@ -244,11 +244,37 @@ def owned_worker(ready: dict, launched_pid: int) -> bool:
     return ready["pid"] == launched_pid or (os.name == "nt" and ready.get("parent_pid") == launched_pid)
 
 
-def wait_ready(server, out: Path, seconds: float) -> int:
+def worker_exit_code(process, *, own_group: bool) -> int | None:
+    if not own_group:
+        return process.poll()
+    if process.returncode is not None:
+        raise ChildProcessError("The process group leader was already reaped")
+    # Retain the exit status and the leader PID until group cleanup is verified.
+    status = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    if status is None:
+        return None
+    return status.si_status if status.si_code == os.CLD_EXITED else -status.si_status
+
+
+def wait_worker(process, seconds: float, *, own_group: bool) -> int:
+    if not own_group:
+        return process.wait(timeout=seconds)
+    deadline = time.monotonic() + seconds
+    while True:
+        status = worker_exit_code(process, own_group=True)
+        if status is not None:
+            return status
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(process.args, seconds)
+        time.sleep(min(0.03, remaining))
+
+
+def wait_ready(server, out: Path, seconds: float, *, own_group: bool = False) -> int:
     deadline = time.monotonic() + seconds
     ready_file = out / "ready.json"
     while time.monotonic() < deadline:
-        if server.poll() is not None:
+        if worker_exit_code(server, own_group=own_group) is not None:
             raise RuntimeError("Policy worker exited before readiness")
         if ready_file.is_file():
             ready = json.loads(ready_file.read_text(encoding="utf-8"))
@@ -259,23 +285,67 @@ def wait_ready(server, out: Path, seconds: float) -> int:
     raise TimeoutError("Policy worker did not become ready")
 
 
+def session_has_live_helpers(leader_pid: int) -> bool:
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isascii() or not entry.name.isdecimal():
+            continue
+        pid = int(entry.name)
+        if pid == leader_pid:
+            continue
+        try:
+            if os.getsid(pid) != leader_pid:
+                continue
+            fields = (entry / "stat").read_bytes().rpartition(b")")[2].split()
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # The process disappeared during inspection.
+        # Fields 3, 6 and 20 of proc_pid_stat are state, session and thread count.
+        # A helper's main thread can be a zombie while other threads still run.
+        if int(fields[3]) == leader_pid and (fields[0] not in (b"Z", b"X", b"x") or int(fields[17]) > 1):
+            return True
+    return False
+
+
+def stop_owned_group(process, grace: float) -> dict:
+    pid = process.pid
+    status = process.returncode
+    try:
+        status = worker_exit_code(process, own_group=True)
+        if os.getpgid(pid) != pid or os.getsid(pid) != pid:
+            raise RuntimeError("The worker does not lead its own process group and session")
+        for action, sig in (("natural_exit", None), ("terminate", signal.SIGTERM), ("kill", signal.SIGKILL)):
+            if sig is not None:
+                with suppress(ProcessLookupError):
+                    os.killpg(pid, sig)
+            deadline = time.monotonic() + grace
+            while True:
+                status = worker_exit_code(process, own_group=True)
+                if status is not None and not session_has_live_helpers(pid):
+                    return {"pid": pid, "return_code": process.wait(timeout=0), "cleanup": action, "group_exited": True}
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.03, remaining))
+        if status is not None:
+            process.wait(timeout=0)
+        return {"pid": pid, "return_code": status, "cleanup": "deadline_exceeded", "group_exited": False}
+    except (OSError, ValueError, IndexError, RuntimeError, subprocess.SubprocessError) as exc:
+        return {"pid": pid, "return_code": status, "cleanup": "verification_failed", "group_exited": False,
+                "error": str(exc)}
+
+
 def stop_worker(process, grace: float, *, own_group: bool = False) -> dict | None:
     if process is None:
         return None
+    if own_group:
+        return stop_owned_group(process, grace)
     for action in ("natural_exit", "terminate", "kill"):
         try:
             if process.poll() is None:
-                if own_group and action != "natural_exit":
-                    os.killpg(process.pid, signal.SIGTERM if action == "terminate" else signal.SIGKILL)
-                elif action == "terminate":
+                if action == "terminate":
                     process.terminate()
                 elif action == "kill":
                     process.kill()
             status = process.wait(timeout=grace)
-            if own_group and action == "terminate":
-                # A helper can outlive the worker if it ignores SIGTERM.
-                with suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
             return {"pid": process.pid, "return_code": status, "cleanup": action}
         except (subprocess.TimeoutExpired, ProcessLookupError):
             continue
@@ -301,7 +371,11 @@ def cleanup_workers(out: Path, client, server, port: int | None, grace: float, r
         report["listener_closed"] = port is not None and listener_closed(port)
     except (OSError, ValueError, KeyError) as exc:
         report.setdefault("error", {"type": type(exc).__name__, "message": "Could not verify listener cleanup"})
-    report["owned_processes_exited"] = all(p is None or p.poll() is not None for p in (client, server))
+    if own_groups:
+        report["owned_processes_exited"] = all(info is None or info["group_exited"]
+                                               for info in (report["client_process"], report["server_process"]))
+    else:
+        report["owned_processes_exited"] = all(p is None or p.poll() is not None for p in (client, server))
 
 
 def compare_workers(server: dict, client: dict, cap: int) -> None:
