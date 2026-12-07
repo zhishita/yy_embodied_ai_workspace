@@ -49,13 +49,13 @@ def authorized_gpu(value: str, inherited: str | None) -> str:
     return gpu
 
 
-def check_environment(prefix: Path) -> None:
+def check_environment(prefix: Path) -> dict[str, str]:
     executable = Path(sys.executable).resolve()
     if (sys.platform != "linux" or sys.version_info[:2] != (3, 10) or not sys.flags.isolated
             or not sys.dont_write_bytecode or Path(sys.prefix).resolve() != prefix
             or not executable.is_relative_to(prefix / "bin") or not (prefix / "conda-meta" / "history").is_file()):
         raise RuntimeError("Use the workspace Linux envs/xvla/bin/python 3.10 interpreter with -I -B")
-    check_versions()
+    return check_versions()
 
 
 def git(source: Path, *args: str) -> str:
@@ -143,7 +143,10 @@ def compute_processes(gpu: str) -> dict:
         uuid, pid, memory = row
         if uuid.lower() != gpu.lower():
             raise RuntimeError("nvidia-smi reported a process on an unexpected GPU")
-        processes[int(pid)] = int(memory) if memory.isdecimal() else None
+        pid = int(pid)
+        if pid in processes:
+            raise RuntimeError("nvidia-smi reported more than one memory row for a process on the approved GPU")
+        processes[pid] = int(memory) if memory.isdecimal() else None
     return processes
 
 
@@ -193,6 +196,12 @@ def load_model(model_class, directory: Path, torch, device, report: dict):
     return model.to(device).eval()
 
 
+def load_processor(processor_class, directory: Path):
+    return processor_class.from_pretrained(
+        str(directory), local_files_only=True, trust_remote_code=False, use_fast=True,
+    )
+
+
 def check_proprio(state, np) -> None:
     if state.shape != (20,) or state.dtype != np.float32 or not np.isfinite(state).all():
         raise RuntimeError("Expected a finite float32 robot state with 20 values")
@@ -237,11 +246,15 @@ def write_json(path: Path, data) -> None:
     temporary.replace(path)
 
 
+def synthetic_rgb(size: int, np):
+    y, x = np.indices((size, size), dtype=np.int32)
+    rgb = np.stack(((3 * x + 17) % 256, (5 * y + 29) % 256, (7 * (x + y) + 43) % 256), axis=-1)
+    return rgb.astype(np.uint8)
+
+
 def prepare_inputs(config: dict, out: Path, adapter, processor, torch, np, image_class) -> dict:
     height = width = config["image_size"]
-    y, x = np.indices((height, width), dtype=np.int32)
-    rgb = np.stack(((3 * x + 17) % 256, (5 * y + 29) % 256, (7 * (x + y) + 43) % 256), axis=-1)
-    image = image_class.fromarray(rgb.astype(np.uint8))
+    image = image_class.fromarray(synthetic_rgb(height, np))
     image.save(out / "rgb.png")
     state = adapter.build_xvla_proprio({"state": config["state"]})
     check_proprio(state, np)
@@ -261,7 +274,7 @@ def prepare_inputs(config: dict, out: Path, adapter, processor, torch, np, image
     return inputs
 
 
-def run_inference(config: dict, source: Path, model_dir: Path, out: Path, gpu: str, report: dict) -> None:
+def check_gpu_preflight(config: dict, gpu: str, report: dict) -> None:
     report["phase"] = "gpu_preflight"
     status = gpu_status(gpu)
     processes = compute_processes(gpu)
@@ -269,10 +282,8 @@ def run_inference(config: dict, source: Path, model_dir: Path, out: Path, gpu: s
     require_idle_gpu(status, processes, config["minimum_free_gpu_mib"])
     LOG.info("Authorized GPU resource preflight passed with %s MiB free", status["free_mib"])
 
-    import numpy as np
-    from PIL import Image
-    import torch
 
+def load_adapter(source: Path):
     check_xpolicylab_editable(source)
     from XPolicyLab.policy.X_VLA import model as adapter
 
@@ -283,6 +294,10 @@ def run_inference(config: dict, source: Path, model_dir: Path, out: Path, gpu: s
     for obj, filename in class_files.items():
         if Path(inspect.getfile(obj)).resolve() != source / filename:
             raise RuntimeError(f"Unexpected imported source for {filename}")
+    return adapter
+
+
+def configure_cuda(torch, gpu: str, config: dict, report: dict):
     if torch.__version__ != "2.7.0+cu128" or torch.version.cuda != "12.8":
         raise RuntimeError("Unexpected PyTorch or CUDA build")
     torch.set_num_threads(config["cpu_threads"])
@@ -303,26 +318,40 @@ def run_inference(config: dict, source: Path, model_dir: Path, out: Path, gpu: s
     report["pytorch"] = torch.__version__
     report["cuda_build"] = torch.version.cuda
     report["transformers"] = importlib.metadata.version("transformers")
+    return device
+
+
+def check_parameters(model, device, report: dict) -> None:
+    parameters = list(model.parameters())
+    dtypes = sorted({str(param.dtype) for param in parameters})
+    report["model_parameters"] = {"count": sum(param.numel() for param in parameters), "dtypes": dtypes}
+    if not parameters or dtypes != ["torch.float32"] or any(param.device != device for param in parameters):
+        raise RuntimeError("Expected every model parameter on the authorized device in float32")
+
+
+def run_inference(config: dict, source: Path, model_dir: Path, out: Path, gpu: str, report: dict) -> None:
+    check_gpu_preflight(config, gpu, report)
+
+    import numpy as np
+    from PIL import Image
+    import torch
+
+    adapter = load_adapter(source)
+    device = configure_cuda(torch, gpu, config, report)
     random.seed(config["seed"])
     np.random.seed(config["seed"])
     torch.manual_seed(config["seed"])
 
     report["phase"] = "processor_load"
     started = time.perf_counter()
-    processor = adapter.XVLAProcessor.from_pretrained(
-        str(model_dir), local_files_only=True, trust_remote_code=False, use_fast=True,
-    )
+    processor = load_processor(adapter.XVLAProcessor, model_dir)
     report["processor_load_seconds"] = time.perf_counter() - started
     inputs = prepare_inputs(config, out, adapter, processor, torch, np, Image)
 
     report["phase"] = "model_load"
     model, metrics = measure_phase(torch, device, gpu, lambda: load_model(adapter.XVLA, model_dir, torch, device, report))
     report["phases"]["model_load"] = metrics
-    parameters = list(model.parameters())
-    dtypes = sorted({str(param.dtype) for param in parameters})
-    report["model_parameters"] = {"count": sum(param.numel() for param in parameters), "dtypes": dtypes}
-    if not parameters or dtypes != ["torch.float32"] or any(param.device != device for param in parameters):
-        raise RuntimeError("Expected every model parameter on the authorized device in float32")
+    check_parameters(model, device, report)
     inputs = {key: value.to(device) for key, value in inputs.items()}
     if inputs["image_input"].dtype != torch.float32 or inputs["proprio"].dtype != torch.float32:
         raise RuntimeError("Expected float32 image and proprio tensors")

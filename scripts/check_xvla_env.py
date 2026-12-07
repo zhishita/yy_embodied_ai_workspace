@@ -58,9 +58,10 @@ def gpu_ordinal(value: str) -> int:
     return ordinal
 
 
-def check_versions() -> None:
+def check_versions() -> dict[str, str]:
     config_dir = Path(__file__).resolve().parents[1] / "configs" / "xvla"
     errors = []
+    versions = {}
     for filename in ("requirements-cu128.txt", "requirements.txt"):
         for line in (config_dir / filename).read_text(encoding="utf-8").splitlines():
             spec = line.partition("#")[0].strip()
@@ -73,8 +74,10 @@ def check_versions() -> None:
                 installed = "missing"
             if installed != expected:
                 errors.append(f"{name} {installed}, expected {expected}")
+            versions[name] = installed
     if errors:
         raise RuntimeError("Pinned package versions differ:\n  " + "\n  ".join(errors))
+    return versions
 
 
 def conflicting_image_packages() -> list[str]:

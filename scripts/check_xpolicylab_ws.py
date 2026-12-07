@@ -3,11 +3,13 @@
 
 import argparse
 import asyncio
+from contextlib import suppress
 from datetime import datetime, timezone
 import importlib
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -84,7 +86,10 @@ def read_config() -> dict:
     return config
 
 
-def verify_source(source: Path, expected: str, deadline: float) -> None:
+def verify_source(
+    source: Path, expected: str, deadline: float, *, additional_roots: tuple[str, ...] = (),
+    additional_files: tuple[str, ...] = (), reject_untracked_code: bool = False,
+) -> None:
     metadata = source / ".git"
     for path in (source, metadata, metadata / "commondir", metadata / "objects" / "info" / "alternates"):
         check_path(path)
@@ -108,8 +113,11 @@ def verify_source(source: Path, expected: str, deadline: float) -> None:
         raise RuntimeError("The XPolicyLab checkout is not at the fixed revision")
     if git("diff", "--name-only", "--no-ext-diff", "--no-textconv", "HEAD", "--"):
         raise RuntimeError("The XPolicyLab checkout has modified tracked files")
+    if reject_untracked_code and any(Path(name).suffix.lower() in {".py", ".pyc", ".pyd", ".so"}
+                                     for name in git("ls-files", "--others", "-z").split("\0")):
+        raise RuntimeError("The XPolicyLab checkout has untracked Python code or bytecode")
     roots = ("XPolicyLab.py", "client_server", "utils/__init__.py", "utils/process_data.py", "utils/load_file.py",
-             "policy/X_VLA/model.py")
+             "policy/X_VLA/model.py", *additional_roots, *additional_files)
     tracked = {}
     for line in git("ls-tree", "-r", "HEAD", "--", *roots).splitlines():
         descriptor, name = line.split("\t", 1)
@@ -118,7 +126,7 @@ def verify_source(source: Path, expected: str, deadline: float) -> None:
             tracked[name] = blob
     required = {"XPolicyLab.py", "policy/X_VLA/model.py", "utils/process_data.py",
                 "client_server/ws/model_server.py", "client_server/ws/model_client.py",
-                "client_server/ws/protocol/codec.py", "client_server/ws/protocol/client.py"}
+                "client_server/ws/protocol/codec.py", "client_server/ws/protocol/client.py", *additional_files}
     if not required <= tracked.keys():
         raise RuntimeError("The pinned protocol or adapter files are absent from the Git tree")
     names = sorted(tracked)
@@ -137,14 +145,18 @@ def ensure_cpu_only() -> None:
         raise RuntimeError("The protocol worker must stay CPU-only without importing model or simulator runtimes")
 
 
-def load_protocol(source: Path) -> None:
-    ensure_cpu_only()
+def import_protocol(source: Path) -> None:
     sys.path.insert(0, str(source))
     for name in PROTOCOL_MODULES:
         module = importlib.import_module(name)
         relative = name.removeprefix("XPolicyLab.").replace(".", "/")
         if Path(module.__file__).resolve() != source / (relative + ".py"):
             raise RuntimeError(f"Protocol dependency {name} did not load from the pinned checkout")
+
+
+def load_protocol(source: Path) -> None:
+    ensure_cpu_only()
+    import_protocol(source)
     ensure_cpu_only()
 
 
@@ -215,12 +227,14 @@ def run_worker(role: str, out: Path, source: Path, config: dict) -> int:
         raise
 
 
-def launch(role: str, workspace: Path, out: Path, tmp: Path, env: dict):
+def launch(role: str, workspace: Path, out: Path, tmp: Path, env: dict, *, entrypoint: Path | None = None,
+           own_group: bool = False):
     with (out / f"{role}.log").open("wb") as log:
         return subprocess.Popen(
-            [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--workspace", str(workspace),
+            [sys.executable, "-I", "-B", str(entrypoint or Path(__file__).resolve()), "--workspace", str(workspace),
              "--worker", role, "--run-dir", str(out)],
             env=env, cwd=tmp, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            start_new_session=own_group,
         )
 
 
@@ -245,20 +259,49 @@ def wait_ready(server, out: Path, seconds: float) -> int:
     raise TimeoutError("Policy worker did not become ready")
 
 
-def stop_worker(process, grace: float) -> dict | None:
+def stop_worker(process, grace: float, *, own_group: bool = False) -> dict | None:
     if process is None:
         return None
     for action in ("natural_exit", "terminate", "kill"):
         try:
             if process.poll() is None:
-                if action == "terminate":
+                if own_group and action != "natural_exit":
+                    os.killpg(process.pid, signal.SIGTERM if action == "terminate" else signal.SIGKILL)
+                elif action == "terminate":
                     process.terminate()
                 elif action == "kill":
                     process.kill()
-            return {"pid": process.pid, "return_code": process.wait(timeout=grace), "cleanup": action}
+            status = process.wait(timeout=grace)
+            if own_group and action == "terminate":
+                # A helper can outlive the worker if it ignores SIGTERM.
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+            return {"pid": process.pid, "return_code": status, "cleanup": action}
         except (subprocess.TimeoutExpired, ProcessLookupError):
             continue
     return {"pid": process.pid, "return_code": process.poll(), "cleanup": "deadline_exceeded"}
+
+
+def cleanup_workers(out: Path, client, server, port: int | None, grace: float, report: dict,
+                    *, own_groups: bool = False) -> None:
+    # Popen handles refer only to the two children created for this run.
+    try:
+        report["client_process"] = stop_worker(client, grace, own_group=own_groups)
+    finally:
+        try:
+            if server is not None:
+                (out / "stop.request").touch()
+        finally:
+            report["server_process"] = stop_worker(server, grace, own_group=own_groups)
+    try:
+        if port is None and server is not None and (out / "ready.json").is_file():
+            ready = json.loads((out / "ready.json").read_text(encoding="utf-8"))
+            if owned_worker(ready, server.pid):
+                port = loopback_port(ready["url"])
+        report["listener_closed"] = port is not None and listener_closed(port)
+    except (OSError, ValueError, KeyError) as exc:
+        report.setdefault("error", {"type": type(exc).__name__, "message": "Could not verify listener cleanup"})
+    report["owned_processes_exited"] = all(p is None or p.poll() is not None for p in (client, server))
 
 
 def compare_workers(server: dict, client: dict, cap: int) -> None:
@@ -313,24 +356,7 @@ def run_experiment(workspace: Path, experiments: Path, config: dict) -> int:
     except Exception as exc:
         report["error"] = {"type": type(exc).__name__, "message": str(exc)}
     finally:
-        # Popen handles refer only to the two children created above.
-        try:
-            report["client_process"] = stop_worker(client, config["shutdown_timeout_seconds"])
-        finally:
-            try:
-                if server is not None:
-                    (out / "stop.request").touch()
-            finally:
-                report["server_process"] = stop_worker(server, config["shutdown_timeout_seconds"])
-        try:
-            if port is None and server is not None and (out / "ready.json").is_file():
-                ready = json.loads((out / "ready.json").read_text(encoding="utf-8"))
-                if owned_worker(ready, server.pid):
-                    port = loopback_port(ready["url"])
-            report["listener_closed"] = port is not None and listener_closed(port)
-        except (OSError, ValueError, KeyError) as exc:
-            report.setdefault("error", {"type": type(exc).__name__, "message": "Could not verify listener cleanup"})
-        report["owned_processes_exited"] = all(p is None or p.poll() is not None for p in (client, server))
+        cleanup_workers(out, client, server, port, config["shutdown_timeout_seconds"], report)
         if "error" not in report:
             try:
                 if (not report["listener_closed"] or not report["owned_processes_exited"]
