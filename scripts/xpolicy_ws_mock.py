@@ -184,8 +184,19 @@ def check_client_timeout(factory) -> dict:
         try:
             client = factory(f"ws://{HOST}:{port}", timeout=0.35, attempts=1)
         except ConnectionError as exc:
-            if not isinstance(exc.__cause__, TimeoutError):
-                raise RuntimeError("Official client failed for a reason other than an opening timeout") from exc
+            cause = exc.__cause__
+            cause_type = type(cause)
+            # asyncio.TimeoutError is distinct from the builtin on Python 3.10.
+            if not isinstance(cause, (TimeoutError, asyncio.TimeoutError)):
+                wrapper = type(exc)
+                chain = f"{wrapper.__module__}.{wrapper.__qualname__}"
+                if cause is None:
+                    chain += " with no explicit cause"
+                else:
+                    chain += f" from {cause_type.__module__}.{cause_type.__qualname__}"
+                raise RuntimeError(
+                    f"Official client failed for a reason other than an opening timeout ({chain})"
+                ) from exc
         else:
             client.close()
             raise RuntimeError("Stalled listener unexpectedly completed a WebSocket handshake")
@@ -193,7 +204,10 @@ def check_client_timeout(factory) -> dict:
     after = {t.ident for t in threading.enumerate() if t.name == "ws-model-client"}
     if after != before or elapsed > 5 or not listener_closed(port):
         raise RuntimeError("Timeout probe did not clean up its listener or client thread")
-    return {"elapsed_seconds": elapsed, "cause": "TimeoutError", "listener_closed": True, "client_thread_released": True}
+    return {
+        "elapsed_seconds": elapsed, "cause": cause_type.__qualname__, "cause_module": cause_type.__module__,
+        "listener_closed": True, "client_thread_released": True,
+    }
 
 
 def listener_closed(port: int) -> bool:

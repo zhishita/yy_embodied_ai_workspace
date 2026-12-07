@@ -1,4 +1,6 @@
+import asyncio
 from pathlib import Path
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -67,3 +69,39 @@ class MockPolicyTest(unittest.TestCase):
         with patch.object(check.os, "name", "nt"):
             self.assertTrue(check.owned_worker(ready, 100))
             self.assertFalse(check.owned_worker(ready, 300))
+
+    def run_timeout_probe(self, cause):
+        def factory(*_args, **_kwargs):
+            raise ConnectionError("opening connection failed") from cause
+
+        with patch.object(mock.socket, "socket") as socket_factory, patch.object(
+            mock, "listener_closed", return_value=True
+        ):
+            socket_factory.return_value.__enter__.return_value.getsockname.return_value = (mock.HOST, 49302)
+            return mock.check_client_timeout(factory)
+
+    def test_opening_timeout_records_the_actual_exception_on_supported_pythons(self):
+        asyncio_type = asyncio.TimeoutError
+        if sys.version_info[:2] == (3, 10):
+            self.assertIsNot(asyncio_type, TimeoutError)
+        else:
+            self.assertIs(asyncio_type, TimeoutError)
+        for origin, timeout in (("socket", TimeoutError()), ("asyncio", asyncio_type())):
+            with self.subTest(origin=origin):
+                result = self.run_timeout_probe(timeout)
+                self.assertEqual(result["cause"], type(timeout).__qualname__)
+                self.assertEqual(result["cause_module"], type(timeout).__module__)
+                self.assertTrue(result["listener_closed"])
+                self.assertTrue(result["client_thread_released"])
+
+    def test_non_timeout_remains_a_failure_with_qualified_exception_diagnostics(self):
+        for cause, expected in (
+            (ConnectionRefusedError("TimeoutError"), "builtins.ConnectionRefusedError"),
+            (None, "no explicit cause"),
+        ):
+            with self.subTest(cause=cause):
+                with self.assertRaisesRegex(RuntimeError, "other than an opening timeout") as raised:
+                    self.run_timeout_probe(cause)
+                self.assertIn("builtins.ConnectionError", str(raised.exception))
+                self.assertIn(expected, str(raised.exception))
+                self.assertIs(raised.exception.__cause__.__cause__, cause)
