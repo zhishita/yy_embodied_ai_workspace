@@ -1,5 +1,7 @@
 # EVAL-01B 策略通信链路验证
 
+**EVAL-01B 和 EVAL-01B-FIX01 均已通过服务器正式验收。** 本次验收范围为纯 CPU 模拟策略与固定版本的官方 XPolicyLab WebSocket 协议。真实 X-VLA WebSocket 服务联调和 RoboDojo 仿真适配仍待验证及独立验收。
+
 ## 固定版本和调用顺序
 
 RoboDojo 固定为 `a2bf7a7e640eea2d9df9e8d8b967c809d079ad13`，XPolicyLab 固定为 `e17e8b0934d193374a1aa16d90c9f0c64ca46d2e`。RoboDojo 在构建 `WsModelClient` 时建立连接并进行 HELLO/ACK 握手。环境重置和 X-VLA 的评测循环各调用一次无参数 `reset()`，然后依次更新观测并获取动作，执行块内动作期间还可能更新观测。单环境调用 `update_obs(obs)` 和 `get_action()`。批量调用 `update_obs_batch(obs_list)` 和 `get_action_batch(obs=env_idx_list)`，接收与索引顺序一致的动作块列表。[RoboDojo EvalEnv](https://github.com/RoboDojo-Benchmark/RoboDojo/blob/a2bf7a7e640eea2d9df9e8d8b967c809d079ad13/src/eval_client/eval_env.py) · [X-VLA 评测循环](https://github.com/XPolicyLab/XPolicyLab/blob/e17e8b0934d193374a1aa16d90c9f0c64ca46d2e/policy/X_VLA/deploy.py)
@@ -19,8 +21,33 @@ RoboDojo 固定为 `a2bf7a7e640eea2d9df9e8d8b967c809d079ad13`，XPolicyLab 固�
 
 服务端保留官方 `PolicyServer(model, config)` 构造接口，Mock 仅提供模型钩子。后续替换为真实 X-VLA 必须另行授权。两个 worker 的 GPU 可见集为空，程序检查运行期间没有导入 PyTorch、Isaac Sim 或 cuRobo 等运行时。HOME、XDG、HF 缓存和临时目录均为项目内的本次运行目录。服务端与客户端记录、超时和清理结果保存在 `experiments/EVAL-01B/<run-id>/report.json` 及同目录日志。公开仓库保留代码、配置和非敏感结论。
 
-服务器测试待另外授权。EVAL-01A 的现场结论见 [只读调查验收](eval-01a.md#服务器只读调查验收)。执行命令见 [README](../README.md#15-xpolicylab-纯-cpu-策略通信验证)。
+EVAL-01A 的现场结论见 [只读调查验收](eval-01a.md#服务器只读调查验收)。复跑命令见 [README](../README.md#15-xpolicylab-纯-cpu-策略通信验证)。
 
 ## 本地实测
 
 使用 Windows 临时夹具、固定 XPolicyLab 源码和 WebSockets 15.0.1 完成了真正的回环通信。共处理 **23 帧**，验证了 5 条观测和 4 次动作返回的客户端与服务端摘要一致。3 条原始 RGB 观测逐像素一致，2 条 JPEG 观测最大误差为 1。连接停滞按预期超时，两类错误请求返回 `invalid_frame`。客户端观察到异常断开码 1006 后重新握手。同一请求在两次连接上的重放均返回缓存结果，服务端只执行一次。两个子进程正常退出，并通过本机独占重绑定检查确认临时端口已释放。此为本地 CPU 通信验收。
+
+## Python 3.10 超时故障与修复
+
+1. **首次服务器运行失败。** 策略服务正常启动，官方客户端报告 `TimeoutError`，项目探针报 `Official client failed for a reason other than an opening timeout`。失败退出后，两个子进程和监听端口均已释放。
+2. **本地复现并确认异常链。** 使用 Python 3.10.22 和固定的官方客户端复现。客户端将 WebSocket 建连超时包装为 `builtins.ConnectionError`，直接原因 `__cause__` 为 `asyncio.exceptions.TimeoutError`。旧探针只识别内置 `TimeoutError`。这两个类型在 Python 3.10 中不同，从 Python 3.11 起为别名。[固定客户端源码](https://github.com/XPolicyLab/XPolicyLab/blob/e17e8b0934d193374a1aa16d90c9f0c64ca46d2e/client_server/ws/protocol/client.py) · [Python 3.10 异常文档](https://docs.python.org/3.10/library/asyncio-exceptions.html) · [Python 3.11 异常文档](https://docs.python.org/3.11/library/asyncio-exceptions.html)
+3. **FIX01 调整探针和诊断。** 识别直接原因中的两种超时类型，并记录实际类型与所属模块。连接被拒或没有明确直接原因时仍判失败。Python 3.10.22 与 3.13.5 各通过 43 项自动测试。修复后的 Python 3.10.22 本地 CPU 回环完成原有 23 帧验收。[修复提交 `cc2132fb601e9b67447a068e249bd4c4ad7161ae`](https://github.com/zhishita/yy_embodied_ai_workspace/commit/cc2132fb601e9b67447a068e249bd4c4ad7161ae)
+
+## 服务器正式验收
+
+下表归档用户提供并确认通过正式审查的服务器复验摘要。原始 `report.json` 与日志保留在服务器科研工作空间。
+
+| 证据项 | 服务器复验结果 |
+| --- | --- |
+| 实验编号 | `20261207T054233Z-18s73vyt` |
+| 修复提交 | `cc2132fb601e9b67447a068e249bd4c4ad7161ae` |
+| `status` | `passed` |
+| `protocol_frames` | `23` |
+| `elapsed_seconds` | `2.432980425655842` |
+| `cpu_only` | `true` |
+| `checks.connection_timeout.cause_module` | `asyncio.exceptions` |
+| 客户端线程与监听端口 | 均已释放 |
+| 客户端和服务端子进程 | 均为 `natural_exit`，返回码均为 `0` |
+| 通信检查 | 图像传输、动作响应、重复请求、异常断开及重连均通过 |
+
+EVAL-01C 暂定为下一阶段。开发须等待官方文档、源码、技术路线和可行性评估完成。
